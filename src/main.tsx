@@ -4,6 +4,10 @@ import "@fontsource-variable/instrument-sans/standard.css";
 import "@fontsource-variable/geist-mono";
 import "./styles.css";
 import App from "./App";
+import { applyCachedTheme } from "./lib/themes";
+
+// Paint last session's theme straight away instead of flashing the default.
+applyCachedTheme();
 
 async function boot() {
   // In a plain browser (pnpm dev), fake the Rust core for UI work.

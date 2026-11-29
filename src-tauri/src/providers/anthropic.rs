@@ -11,6 +11,37 @@ fn modern(model: &str) -> bool {
     !legacy.iter().any(|p| model.contains(p))
 }
 
+/// Older models that take a fixed thinking budget instead of adaptive thinking.
+fn budget_thinking(model: &str) -> bool {
+    ["claude-3-7", "-4-5", "-4-1", "-4-0", "sonnet-4-2", "opus-4-2", "claude-sonnet-4", "claude-opus-4"].iter().any(|p| model.contains(p))
+}
+
+/// Thinking settings for a modern model: (thinking, effort).
+/// Fable and Opus 5.5 can't turn thinking off, so "off" means the lowest effort;
+/// Sonnet 5.5 turns it off with `between_tools`; the rest accept `disabled`.
+fn adaptive(model: &str, level: &str) -> (Value, &'static str) {
+    let on = json!({"type": "adaptive", "display": "summarized"});
+    // xhigh arrived with Opus 4.7; the 4.6 models top out at high (then max).
+    let has_xhigh = !model.contains("-4-6");
+    let effort = match level {
+        "off" | "low" => "low",
+        "medium" => "medium",
+        "xhigh" if has_xhigh => "xhigh",
+        "max" => "max",
+        _ => "high",
+    };
+    if level != "off" {
+        return (on, effort);
+    }
+    if model.contains("fable") || model.contains("mythos") || model.contains("opus-5-5") {
+        (on, "low")
+    } else if model.contains("sonnet-5-5") {
+        (json!({"type": "between_tools"}), "low")
+    } else {
+        (json!({"type": "disabled"}), "low")
+    }
+}
+
 /// Models that support the server-side refusal fallback.
 fn supports_fallback(model: &str) -> bool {
     ["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2"]
@@ -76,8 +107,19 @@ pub async fn stream(
         body["tools"] = json!(tools);
     }
     if modern(req.model) {
-        body["thinking"] = json!({"type": "adaptive", "display": "summarized"});
-        body["output_config"] = json!({"effort": "high"});
+        let (thinking, effort) = adaptive(req.model, req.thinking);
+        body["thinking"] = thinking;
+        body["output_config"] = json!({"effort": effort});
+    } else if budget_thinking(req.model) && req.thinking != "off" {
+        // Must stay under max_tokens.
+        let budget = match req.thinking {
+            "low" => 2048,
+            "medium" => 8000,
+            "xhigh" => 32000,
+            "max" => 48000,
+            _ => 16000,
+        };
+        body["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
     }
 
     let mut builder = http
@@ -196,4 +238,26 @@ pub async fn stream(
         .collect();
 
     Ok(Turn { content, stop, usage })
+}
+
+#[cfg(test)]
+mod thinking_tests {
+    use super::adaptive;
+
+    #[test]
+    fn levels_map_to_effort() {
+        assert_eq!(adaptive("claude-opus-5-5", "high").1, "high");
+        assert_eq!(adaptive("claude-opus-5-5", "xhigh").1, "xhigh");
+        assert_eq!(adaptive("claude-opus-4-6", "xhigh").1, "high");
+        assert_eq!(adaptive("claude-sonnet-5-5", "max").1, "max");
+    }
+
+    #[test]
+    fn off_uses_what_each_model_accepts() {
+        assert_eq!(adaptive("claude-fable-5-2", "off").0["type"], "adaptive");
+        assert_eq!(adaptive("claude-opus-5-5", "off").0["type"], "adaptive");
+        assert_eq!(adaptive("claude-sonnet-5-5", "off").0, serde_json::json!({"type": "between_tools"}));
+        assert_eq!(adaptive("claude-opus-4-8", "off").0["type"], "disabled");
+        assert_eq!(adaptive("claude-opus-4-8", "off").1, "low");
+    }
 }

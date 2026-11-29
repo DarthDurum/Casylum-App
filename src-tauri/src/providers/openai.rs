@@ -107,6 +107,22 @@ pub async fn stream(
     if is_openai {
         body["max_completion_tokens"] = json!(32000);
     }
+    // Reasoning depth. "high" leaves each API's default alone.
+    if req.thinking != "high" {
+        let m = req.model.rsplit('/').next().unwrap_or(req.model);
+        let reasoning_model = m.starts_with("gpt-5") || (m.starts_with('o') && m[1..].starts_with(|c: char| c.is_ascii_digit()));
+        let effort = match req.thinking {
+            "off" if m.starts_with("gpt-5") => "minimal",
+            "off" | "low" => "low",
+            "medium" => "medium",
+            _ => "high",
+        };
+        if is_openai && reasoning_model {
+            body["reasoning_effort"] = json!(effort);
+        } else if base.contains("openrouter.ai") {
+            body["reasoning"] = if req.thinking == "off" { json!({"enabled": false}) } else { json!({"effort": effort}) };
+        }
+    }
 
     let mut b = http.post(format!("{base}/chat/completions")).json(&body);
     if let Some(k) = key.filter(|k| !k.is_empty()) {

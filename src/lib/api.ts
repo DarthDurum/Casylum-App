@@ -25,12 +25,18 @@ export interface Message {
 }
 
 export type PermissionMode = "ask" | "auto_edit" | "full_auto";
+export type ThinkingLevel = "off" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface Settings {
   provider: string;
   model: string;
   permission_mode: PermissionMode;
-  theme: "dark" | "light";
+  /** Light or dark variant of the colour theme, or follow the OS. */
+  theme: "dark" | "light" | "system";
+  /** Colour theme id, see lib/themes.ts. */
+  palette: string;
+  /** How hard the model thinks; each provider maps it to its own API. */
+  thinking: ThinkingLevel;
   ollama_base_url: string;
   custom_base_url: string;
   lmstudio_base_url: string;

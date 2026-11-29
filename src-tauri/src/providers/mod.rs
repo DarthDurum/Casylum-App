@@ -140,6 +140,8 @@ pub struct TurnRequest<'a> {
     pub tools: &'a [ToolSpec],
     pub api_key: Option<String>,
     pub base_url: Option<String>,
+    /// Thinking level from settings ("off" … "max"); "high" keeps each API's default behaviour.
+    pub thinking: &'a str,
 }
 
 pub async fn stream_turn(
@@ -280,7 +282,7 @@ mod tests {
     }
 
     fn req<'a>(provider: &'a str, base: Option<String>, msgs: &'a [Message], tools: &'a [ToolSpec]) -> TurnRequest<'a> {
-        TurnRequest { provider, model: "m", system: "sys", messages: msgs, tools, api_key: Some("k".into()), base_url: base }
+        TurnRequest { provider, model: "m", system: "sys", messages: msgs, tools, api_key: Some("k".into()), base_url: base, thinking: "high" }
     }
 
     #[tokio::test]

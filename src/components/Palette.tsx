@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useStore } from "../store";
-import { modelLabel } from "../lib/models";
+import { THINKING_LABELS, modelLabel } from "../lib/models";
+import type { ThinkingLevel } from "../lib/api";
+import { THEMES } from "../lib/themes";
 
 interface Cmd {
   id: string;
@@ -38,12 +40,15 @@ export function Palette() {
       { id: "skills", label: "Skills: manage", run: () => st().openSettings("skills") },
       { id: "mcp", label: "MCP servers: manage", run: () => st().openSettings("mcp") },
       { id: "new-project", label: "New project…", run: () => st().editProject(null) },
-      { id: "theme", label: "Toggle light / dark theme", run: () => void st().updateSettings({ theme: st().settings?.theme === "light" ? "dark" : "light" }) },
+      { id: "theme", label: "Toggle light / dark theme", hint: "Ctrl Shift L", run: () => st().toggleTheme() },
+      { id: "theme-system", label: "Appearance: follow system", run: () => void st().updateSettings({ theme: "system" }) },
+      ...THEMES.map((th) => ({ id: `theme-${th.id}`, label: `Theme: ${th.name}`, hint: th.variants.join(" / "), run: () => void st().updateSettings({ palette: th.id }) })),
       { id: "panel", label: "Toggle side panel", hint: "Ctrl \\", run: () => st().togglePanel() },
       { id: "plan", label: "Show plan", run: () => st().setPanel("plan") },
       { id: "changes", label: "Show changes", run: () => st().setPanel("changes") },
       { id: "files", label: "Show files", run: () => st().setPanel("files") },
       { id: "term", label: "Show terminal", hint: "Ctrl `", run: () => st().setPanel("terminal") },
+      ...(Object.keys(THINKING_LABELS) as ThinkingLevel[]).map((l) => ({ id: `think-${l}`, label: `Thinking: ${THINKING_LABELS[l].label}`, hint: THINKING_LABELS[l].hint, run: () => void st().updateSettings({ thinking: l }) })),
       { id: "mode-ask", label: "Permissions: ask first", run: () => void st().updateSettings({ permission_mode: "ask" }) },
       { id: "mode-auto", label: "Permissions: auto-edit", run: () => void st().updateSettings({ permission_mode: "auto_edit" }) },
       { id: "mode-full", label: "Permissions: full auto", run: () => void st().updateSettings({ permission_mode: "full_auto" }) },
