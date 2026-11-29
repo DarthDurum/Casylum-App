@@ -22,7 +22,13 @@ pub struct Settings {
     pub provider: String,
     pub model: String,
     pub permission_mode: PermissionMode,
+    /// "dark", "light" or "system".
     pub theme: String,
+    /// Colour theme id; each has a dark and a light variant.
+    pub palette: String,
+    /// How hard the model thinks: "off", "low", "medium", "high", "xhigh" or "max".
+    /// Each provider maps it to what its API takes.
+    pub thinking: String,
     pub ollama_base_url: String,
     pub custom_base_url: String,
     pub lmstudio_base_url: String,
@@ -31,6 +37,23 @@ pub struct Settings {
     pub disabled_skills: Vec<String>,
     /// Download updates in the background and install them on quit.
     pub auto_update: bool,
+    /// Models hidden from the model picker, as "<provider>:<model>".
+    pub disabled_models: Vec<String>,
+    /// OpenAI-compatible endpoints the user added and named.
+    pub custom_providers: Vec<CustomProvider>,
+}
+
+/// A user-added OpenAI-compatible provider. Its key lives in the keychain
+/// under `id`, like any other provider's.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct CustomProvider {
+    /// Stable id, "custom-<something>". Never shown.
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    /// Model ids to offer when the endpoint can't list its models.
+    pub models: Vec<String>,
 }
 
 impl Default for Settings {
@@ -40,12 +63,16 @@ impl Default for Settings {
             model: "claude-opus-5-5".into(),
             permission_mode: PermissionMode::Ask,
             theme: "dark".into(),
+            palette: "casylum".into(),
+            thinking: "high".into(),
             ollama_base_url: "http://localhost:11434/v1".into(),
             custom_base_url: String::new(),
             lmstudio_base_url: "http://localhost:1234/v1".into(),
             recent_projects: vec![],
             disabled_skills: vec![],
             auto_update: true,
+            disabled_models: vec![],
+            custom_providers: vec![],
         }
     }
 }

@@ -13,6 +13,7 @@ import {
   type Usage,
 } from "./lib/api";
 import type { ModelList } from "./lib/models";
+import { applyTheme, resolveMode } from "./lib/themes";
 import { before, turns, withoutReply, withoutTurn, promptParts, type Turn } from "./lib/turns";
 
 export interface Approval {
@@ -42,7 +43,7 @@ export interface ChatState {
 
 export type PanelTab = "plan" | "changes" | "files" | "terminal";
 export type Modal = null | "settings" | "palette" | "project";
-export type SettingsTab = "providers" | "general" | "skills" | "mcp";
+export type SettingsTab = "providers" | "general" | "appearance" | "skills" | "mcp";
 
 const emptyChat = (): ChatState => ({
   messages: [],
@@ -98,6 +99,8 @@ interface Store {
   /** Move a chat into a project, or out with null. */
   moveToProject(sessionId: string, projectId: string | null): Promise<void>;
   openSettings(tab: SettingsTab): void;
+  /** Switches the current theme between its dark and light variants. */
+  toggleTheme(): void;
   refreshMcp(): Promise<void>;
   selectSession(id: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
@@ -199,7 +202,7 @@ export const useStore = create<Store>((set, get) => {
 
     async init() {
       const [settings, providers, running] = await Promise.all([api.getSettings(), api.listProviders(), api.running()]);
-      document.documentElement.dataset.theme = settings.theme;
+      applyTheme(settings.palette, settings.theme);
       set({ settings, providers, project: null, ready: true });
       void get().refreshProjects();
       void get().refreshMcp();
@@ -238,7 +241,7 @@ export const useStore = create<Store>((set, get) => {
       if (!cur) return;
       const next = { ...cur, ...patch };
       set({ settings: next });
-      if (patch.theme) document.documentElement.dataset.theme = patch.theme;
+      if (patch.theme || patch.palette) applyTheme(next.palette, next.theme);
       await api.saveSettings(next);
     },
 
@@ -291,6 +294,10 @@ export const useStore = create<Store>((set, get) => {
       } catch (e) {
         get().notify(String(e));
       }
+    },
+
+    toggleTheme() {
+      void get().updateSettings({ theme: resolveMode(get().settings?.theme) === "light" ? "dark" : "light" });
     },
 
     openSettings(tab) {

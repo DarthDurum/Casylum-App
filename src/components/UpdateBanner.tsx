@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Download, X } from "lucide-react";
+import { Download } from "lucide-react";
 import { startAutoUpdates, useUpdates } from "../lib/updates";
 import { useStore } from "../store";
 
@@ -29,24 +29,36 @@ export function UpdateBanner() {
         : status === "error"
           ? `Update failed: ${error}`
           : status === "ready"
-            ? "It installs when you close Casylum, or restart now."
+            ? "It installs when you close Casylum."
             : "Casylum restarts to finish updating.";
 
   return (
     <div className="update-banner" role="status">
-      <Download size={15} />
+      <span className="update-icon">
+        <Download size={15} />
+      </span>
       <div className="update-text">
         <strong>{status === "ready" ? `Casylum ${update.version} is ready` : `Casylum ${update.version} is available`}</strong>
         <span className="muted small">{note}</span>
+        {status === "downloading" && (
+          <span className="update-progress">
+            <span style={{ width: `${Math.round(progress * 100)}%` }} />
+          </span>
+        )}
       </div>
-      <button className="btn primary sm" onClick={() => void install()} disabled={busy}>
-        {busy ? "Updating…" : status === "error" ? "Retry" : status === "ready" ? "Restart now" : "Update"}
-      </button>
-      {!busy && (
-        <button className="icon-btn" title="Later" onClick={dismiss}>
-          <X size={14} />
+      <div className="update-actions">
+        <a className="link-btn" href={`https://github.com/DarthDurum/Casylum-App/releases/tag/v${update.version}`} target="_blank" rel="noreferrer">
+          What's new
+        </a>
+        {!busy && (
+          <button className="btn ghost sm" onClick={dismiss}>
+            Later
+          </button>
+        )}
+        <button className="btn primary sm" onClick={() => void install()} disabled={busy}>
+          {busy ? "Updating…" : status === "error" ? "Retry" : status === "ready" ? "Restart now" : "Update"}
         </button>
-      )}
+      </div>
     </div>
   );
 }

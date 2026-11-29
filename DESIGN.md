@@ -6,10 +6,10 @@ Casylum's interface is a work tool. People spend long stretches in it reading wh
 
 Three flat columns, separated by 1px lines, with no floating cards:
 
-- **Sidebar** (260px, a shade darker than the chat): wordmark, folder switcher, New chat, Commands, Projects (each folds open to its chats), the other chats, and Skills, MCP, Settings and theme at the bottom.
+- **Sidebar** (260px, a shade darker than the chat): the hexagon mark, wordmark and LarpAI Labs credit, folder switcher, New chat, Commands, Projects (each folds open to its chats), the other chats, and Settings and the light/dark switch at the bottom. Skills and MCP servers live in Settings.
 - **Chat**: a 52px header (project / chat title, token usage, panel toggle) above one centred column, at most 768px wide.
   - Your messages sit right-aligned in a tinted bubble. The agent's replies are plain text with no bubble.
-  - Tool steps are a flat list of rows: icon, verb, target, then status. When a step expands, its output hangs under a hairline, like a transcript.
+  - Tool steps are a flat list of rows: icon, verb, target, then status. When a step expands, a short rounded elbow drops from its icon into the output, tinted by the step's status.
   - While a run is going, the last line says "Working for 12s", or "Waiting for your approval".
   - The composer is a rounded box: permission mode on the left, model and send on the right.
 - **Side panel** (resizable, 440px by default): Plan, Changes, Files and Terminal tabs.
@@ -20,6 +20,8 @@ When the chat column is narrower than 600px, token usage hides and the composer 
 
 Soft graphite neutrals with a faint violet cast and one periwinkle accent. Tokens are defined on `[data-theme]` in `src/styles.css`, and every component reads them.
 
+This is the default **Casylum** theme. Ten more themes (Catppuccin, Gruvbox, Nord, Solarized, Tokyo Night, Rosé Pine, One, GitHub, Everforest, Dracula) live in `src/lib/themes.ts`, each with a dark and a light variant; they override the same tokens inline on `<html>`. The appearance setting (Dark, Light or Match system) and the sidebar's sun/moon button pick the variant of whichever theme is selected. New themes must keep `--muted` at 4.5:1 on `--bg` and `--canvas`.
+
 | Token | Dark | Light | Use |
 | --- | --- | --- | --- |
 | `--canvas` | `#15161a` | `#eff0f3` | Sidebar, app background |
@@ -28,7 +30,7 @@ Soft graphite neutrals with a faint violet cast and one periwinkle accent. Token
 | `--text` | `#e4e5ea` | `#1e2027` | Body text |
 | `--muted` | `#858894` | `#666977` | Secondary labels (4.5:1 or better on `--bg` and `--canvas`) |
 | `--accent` | `#a3a8f0` | `#5a60c8` | Primary actions, focus, the current item |
-| `--accent-2` | `#8fd3dc` | `#2a8f9c` | Only in the logo ring and the working sweep |
+| `--accent-2` | `#8fd3dc` | `#2a8f9c` | Only in the logo hexagon and the working sweep |
 
 Status colours keep fixed meanings: `--mint` for done and added lines, `--rose` for errors and removed lines, `--amber` for caution (Auto-edit mode, modified files). Use the accent for state: what is selected, current or waiting on you. Never use it as decoration.
 

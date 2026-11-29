@@ -3,7 +3,6 @@
 //! picker opens instantly and still works offline. If a provider can't be
 //! reached we fall back to the last good list, then to the built-in one.
 
-use super::catalog;
 use crate::settings;
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
@@ -69,11 +68,7 @@ pub fn invalidate(provider: &str) {
 }
 
 fn fallback(provider: &str) -> Vec<ModelInfo> {
-    catalog()
-        .into_iter()
-        .find(|p| p.id == provider)
-        .map(|p| p.models.into_iter().map(|id| ModelInfo { id: id.into(), name: None }).collect())
-        .unwrap_or_default()
+    super::info(provider).map(|p| p.models.into_iter().map(|id| ModelInfo { id, name: None }).collect()).unwrap_or_default()
 }
 
 fn now() -> i64 {
@@ -148,7 +143,7 @@ async fn fetch(http: &reqwest::Client, provider: &str, key: Option<String>, base
             if let Some(k) = key.filter(|k| !k.is_empty()) {
                 rb = rb.bearer_auth(k);
             }
-            let v = get_json(rb, info.name).await?;
+            let v = get_json(rb, &info.name).await?;
             match id {
                 "openai" => parse_openai(&v),
                 "openrouter" => parse_openrouter(&v),
@@ -476,7 +471,7 @@ mod tests {
         let s = crate::settings::Settings::default();
         for p in super::super::catalog() {
             if p.kind == super::super::Kind::OpenAi && p.id != "custom" {
-                let base = super::super::base_url(p.id, &s).unwrap_or_default();
+                let base = super::super::base_url(&p.id, &s).unwrap_or_default();
                 assert!(base.starts_with("http"), "{} has no base URL", p.id);
             }
         }

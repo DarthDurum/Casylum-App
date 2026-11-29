@@ -24,32 +24,60 @@ pub enum Kind {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ProviderInfo {
-    pub id: &'static str,
-    pub name: &'static str,
+    pub id: String,
+    pub name: String,
     pub needs_key: bool,
     /// Built-in model list, used until the live list arrives or when the
     /// provider can't be reached.
-    pub models: Vec<&'static str>,
-    pub key_url: &'static str,
+    pub models: Vec<String>,
+    pub key_url: String,
     #[serde(skip)]
     pub kind: Kind,
     /// API base for OpenAI-compatible providers. For providers whose address
     /// the user sets (local servers, custom endpoints) this is the default.
-    pub base_url: &'static str,
+    pub base_url: String,
     /// Settings field holding a user-set base URL, if the address can change.
     pub url_setting: Option<&'static str>,
     /// Runs on the user's machine (no key, shown as connected).
     pub local: bool,
     /// Supports tool calling. Without it the model can chat but not act.
     pub tools: bool,
+    /// Added by the user in Settings (name, base URL and key are theirs).
+    pub custom: bool,
 }
 
-fn p(id: &'static str, name: &'static str, kind: Kind, base_url: &'static str, key_url: &'static str, models: &[&'static str]) -> ProviderInfo {
-    ProviderInfo { id, name, needs_key: true, models: models.to_vec(), key_url, kind, base_url, url_setting: None, local: false, tools: true }
+fn p(id: &str, name: &str, kind: Kind, base_url: &str, key_url: &str, models: &[&str]) -> ProviderInfo {
+    ProviderInfo {
+        id: id.into(),
+        name: name.into(),
+        needs_key: true,
+        models: models.iter().map(|m| m.to_string()).collect(),
+        key_url: key_url.into(),
+        kind,
+        base_url: base_url.into(),
+        url_setting: None,
+        local: false,
+        tools: true,
+        custom: false,
+    }
 }
 
-fn local(id: &'static str, name: &'static str, url_setting: &'static str, base_url: &'static str, key_url: &'static str, models: &[&'static str]) -> ProviderInfo {
+fn local(id: &str, name: &str, url_setting: &'static str, base_url: &str, key_url: &str, models: &[&str]) -> ProviderInfo {
     ProviderInfo { needs_key: false, url_setting: Some(url_setting), local: true, ..p(id, name, Kind::OpenAi, base_url, key_url, models) }
+}
+
+/// A provider the user added in Settings.
+pub fn from_custom(c: &crate::settings::CustomProvider) -> ProviderInfo {
+    let name = if c.name.trim().is_empty() { "Custom provider" } else { c.name.trim() };
+    let models: Vec<&str> = c.models.iter().map(|m| m.trim()).filter(|m| !m.is_empty()).collect();
+    ProviderInfo { needs_key: false, custom: true, ..p(&c.id, name, Kind::OpenAi, c.base_url.trim(), "", &models) }
+}
+
+/// Built-in providers followed by the ones the user added.
+pub fn all(s: &crate::settings::Settings) -> Vec<ProviderInfo> {
+    let mut list = catalog();
+    list.extend(s.custom_providers.iter().filter(|c| !c.id.is_empty()).map(from_custom));
+    list
 }
 
 pub fn catalog() -> Vec<ProviderInfo> {
@@ -83,16 +111,24 @@ pub fn catalog() -> Vec<ProviderInfo> {
     ]
 }
 
+/// A built-in or user-added provider by id.
 pub fn info(id: &str) -> Option<ProviderInfo> {
-    catalog().into_iter().find(|p| p.id == id)
+    info_in(id, &crate::settings::load())
+}
+
+pub fn info_in(id: &str, s: &crate::settings::Settings) -> Option<ProviderInfo> {
+    catalog()
+        .into_iter()
+        .find(|p| p.id == id)
+        .or_else(|| s.custom_providers.iter().find(|c| c.id == id).map(from_custom))
 }
 
 /// The base URL to call for a provider: the user's setting when the address
 /// can change, otherwise the built-in one.
 pub fn base_url(id: &str, s: &crate::settings::Settings) -> Option<String> {
-    let p = info(id)?;
+    let p = info_in(id, s)?;
     let set = p.url_setting.map(|f| s.base_url(f)).unwrap_or_default();
-    let url = if set.trim().is_empty() { p.base_url.to_string() } else { set.trim().to_string() };
+    let url = if set.trim().is_empty() { p.base_url.clone() } else { set.trim().to_string() };
     (!url.is_empty()).then(|| url.trim_end_matches('/').to_string())
 }
 
@@ -104,6 +140,8 @@ pub struct TurnRequest<'a> {
     pub tools: &'a [ToolSpec],
     pub api_key: Option<String>,
     pub base_url: Option<String>,
+    /// Thinking level from settings ("off" … "max"); "high" keeps each API's default behaviour.
+    pub thinking: &'a str,
 }
 
 pub async fn stream_turn(
@@ -122,7 +160,7 @@ pub async fn stream_turn(
                 .base_url
                 .clone()
                 .filter(|b| !b.is_empty())
-                .or_else(|| (!p.base_url.is_empty()).then(|| p.base_url.to_string()))
+                .or_else(|| (!p.base_url.is_empty()).then(|| p.base_url.clone()))
                 .ok_or_else(|| anyhow!("Set a base URL for {} in Settings.", p.name))?;
             let key = if p.needs_key { Some(need_key()?) } else { key.clone() };
             // A provider without tool calling can still chat.
@@ -244,7 +282,7 @@ mod tests {
     }
 
     fn req<'a>(provider: &'a str, base: Option<String>, msgs: &'a [Message], tools: &'a [ToolSpec]) -> TurnRequest<'a> {
-        TurnRequest { provider, model: "m", system: "sys", messages: msgs, tools, api_key: Some("k".into()), base_url: base }
+        TurnRequest { provider, model: "m", system: "sys", messages: msgs, tools, api_key: Some("k".into()), base_url: base, thinking: "high" }
     }
 
     #[tokio::test]
@@ -277,6 +315,24 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn custom_providers_resolve_by_id() {
+        let mut s = crate::settings::Settings::default();
+        s.custom_providers.push(crate::settings::CustomProvider {
+            id: "custom-work".into(),
+            name: " Work gateway ".into(),
+            base_url: "https://llm.example.com/v1/".into(),
+            models: vec!["big-model".into(), " ".into()],
+        });
+        let p = info_in("custom-work", &s).unwrap();
+        assert_eq!(p.name, "Work gateway");
+        assert!(p.custom && !p.needs_key && p.tools);
+        assert_eq!(p.models, ["big-model"]);
+        assert_eq!(base_url("custom-work", &s).as_deref(), Some("https://llm.example.com/v1"));
+        assert!(all(&s).iter().any(|p| p.id == "custom-work"));
+        assert!(info_in("custom-gone", &s).is_none());
     }
 
     #[tokio::test]

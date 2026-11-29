@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Check, ChevronDown, ChevronRight, Command, Folder, FolderOpen, MessageSquare, Moon, Pencil, Plug, Plus, Settings2, Sparkles, Sun, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Command, Folder, FolderOpen, MessageSquare, Moon, Pencil, Plus, Settings2, Sun, Trash2, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { basename, type SessionSummary } from "../lib/api";
 import { useStore } from "../store";
+import { resolveMode, themeById } from "../lib/themes";
 
 function ago(ms: number) {
   const s = (Date.now() - ms) / 1000;
@@ -52,6 +53,8 @@ export function Rail() {
   const toggleProject = (id: string) => setOpen(id, !(openProjects[id] ?? current?.project_id === id));
   const mcpLive = mcp.filter((m) => m.status === "connected").length;
   const mcpErrors = mcp.filter((m) => m.status === "error").length;
+  const theme = themeById(settings?.palette);
+  const mode = resolveMode(settings?.theme);
   const mcpTitle = mcp.length ? `${mcpLive} of ${mcp.length} MCP servers connected${mcpErrors ? `, ${mcpErrors} failed` : ""}` : "Connect MCP servers";
 
   const pickFolder = async () => {
@@ -65,6 +68,9 @@ export function Rail() {
       <div className="brand" data-tauri-drag-region="deep">
         <div className="brand-mark" />
         <span>Casylum</span>
+        <span className="brand-by" role="img" aria-label="by LarpAI Labs" title="by LarpAI Labs">
+          <i />
+        </span>
       </div>
 
       <div className="project-switch">
@@ -184,22 +190,12 @@ export function Rail() {
       </nav>
 
       <div className="rail-foot">
-        <button className="rail-btn" onClick={() => st().openSettings("skills")}>
-          <Sparkles size={15} /> Skills
-        </button>
-        <button className="rail-btn" onClick={() => st().openSettings("mcp")} title={mcpTitle}>
-          <Plug size={15} /> MCP
-          {(mcpLive > 0 || mcpErrors > 0) && <span className={`rail-dot ${mcpErrors ? "err" : "ok"}`} />}
-        </button>
-        <button className="rail-btn" onClick={() => st().openSettings("providers")} title="Settings (Ctrl+,)">
+        <button className="rail-btn" onClick={() => st().openSettings(mcpErrors ? "mcp" : "providers")} title={`Settings (Ctrl+,)${mcpErrors ? ` · ${mcpTitle}` : ""}`}>
           <Settings2 size={15} /> Settings
+          {mcpErrors > 0 && <span className="rail-dot err" />}
         </button>
-        <button
-          className="icon-btn"
-          title="Toggle theme"
-          onClick={() => st().updateSettings({ theme: settings?.theme === "light" ? "dark" : "light" })}
-        >
-          {settings?.theme === "light" ? <Moon size={15} /> : <Sun size={15} />}
+        <button className="icon-btn" title={`Switch to ${theme.name} ${mode === "light" ? theme.variants[0] : theme.variants[1]} (Ctrl+Shift+L)`} onClick={() => st().toggleTheme()}>
+          {mode === "light" ? <Moon size={15} /> : <Sun size={15} />}
         </button>
       </div>
     </aside>

@@ -41,6 +41,9 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         <div className="brand big">
           <div className="brand-mark" />
           <span>Casylum</span>
+          <span className="brand-by" role="img" aria-label="by LarpAI Labs" title="by LarpAI Labs">
+            <i />
+          </span>
         </div>
         <p className="onboard-sub">A calm, fast place to build with AI. Bring your own keys.</p>
 
