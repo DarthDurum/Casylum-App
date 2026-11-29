@@ -433,6 +433,33 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn retries_without_reasoning_when_host_rejects_it() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            let err = "{\"error\":{\"message\":\"Unrecognized request argument supplied: reasoning_effort\"}}";
+            let ok = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+            for (status, ctype, body) in [("400 Bad Request", "application/json", err), ("200 OK", "text/event-stream", ok)] {
+                let (mut s, _) = l.accept().unwrap();
+                let mut buf = vec![0u8; 65536];
+                let n = s.read(&mut buf).unwrap();
+                tx.send(String::from_utf8_lossy(&buf[..n]).to_string()).unwrap();
+                let resp = format!("HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                s.write_all(resp.as_bytes()).unwrap();
+            }
+        });
+        let msgs = vec![Message::user_text("hi")];
+        let tools: Vec<ToolSpec> = vec![];
+        let mut r = req("custom", Some(format!("http://{addr}")), &msgs, &tools);
+        r.model = "deepseek-r1";
+        let turn = stream_turn(&reqwest::Client::new(), r, &mut |_| {}).await.unwrap();
+        assert!(matches!(&turn.content[0], Block::Text { text } if text == "hi"));
+        assert!(rx.recv().unwrap().contains("reasoning_effort"));
+        assert!(!rx.recv().unwrap().contains("reasoning_effort"));
+    }
+
     #[test]
     fn custom_providers_resolve_by_id() {
         let mut s = crate::settings::Settings::default();
