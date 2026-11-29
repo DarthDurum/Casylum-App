@@ -287,9 +287,16 @@ pub async fn stream(
 }
 
 /// The bare model name: "openai/gpt-5.2:free" -> "gpt-5.2".
+/// Also drops a vendor prefix some gateways add ("openai.gpt-5", "azure-o4-mini").
 fn bare(model: &str) -> String {
     let m = model.rsplit('/').next().unwrap_or(model);
-    m.split(':').next().unwrap_or(m).to_ascii_lowercase()
+    let m = m.split(':').next().unwrap_or(m).to_ascii_lowercase();
+    for p in ["openai.", "openai-", "azure.", "azure-"] {
+        if let Some(rest) = m.strip_prefix(p) {
+            return rest.to_string();
+        }
+    }
+    m
 }
 
 /// GPT-5 minor version: "gpt-5" -> Some(0), "gpt-5.2-codex" -> Some(2).
@@ -323,10 +330,10 @@ fn apply_reasoning(body: &mut Value, provider: &str, base: &str, is_openai: bool
         "medium" => "medium",
         _ => "high",
     };
-    if is_openai {
-        if !openai_reasoning(&m) {
-            return;
-        }
+    let openrouter = base.contains("openrouter.ai") || provider == "openrouter";
+    // GPT-5 and o-series models take the same efforts wherever they're
+    // hosted: OpenAI, OpenRouter, Abacus, Azure or a custom gateway.
+    if openai_reasoning(&m) {
         let o_series = gpt5_minor(&m).is_none();
         let effort = match level {
             "off" if o_series || m.contains("codex") => "low",
@@ -336,12 +343,24 @@ fn apply_reasoning(body: &mut Value, provider: &str, base: &str, is_openai: bool
             "xhigh" | "max" if openai_xhigh(&m) => "xhigh",
             l => clamp3(l),
         };
-        // Always sent: GPT-5.1 and later default to no reasoning at all.
-        body["reasoning_effort"] = json!(effort);
-    } else if base.contains("openrouter.ai") || provider == "openrouter" {
+        if openrouter {
+            body["reasoning"] = json!({"effort": effort});
+        } else {
+            // Always sent: GPT-5.1 and later default to no reasoning at all.
+            body["reasoning_effort"] = json!(effort);
+        }
+        return;
+    }
+    if is_openai {
+        return;
+    }
+    if openrouter {
+        // OpenRouter turns an effort into a thinking budget for Claude, which
+        // has room for an extra-high step.
+        let xhigh = m.starts_with("claude");
         body["reasoning"] = match level {
             "off" => json!({"enabled": false}),
-            "xhigh" | "max" if openai_xhigh(&m) => json!({"effort": "xhigh"}),
+            "xhigh" | "max" if xhigh => json!({"effort": "xhigh"}),
             l => json!({"effort": clamp3(l)}),
         };
     } else if m.starts_with("gpt-oss") {
@@ -408,6 +427,13 @@ mod tests {
         assert_eq!(effort("openrouter", "openai/gpt-5.2", "max")["reasoning"]["effort"], "xhigh");
         assert_eq!(effort("openrouter", "anthropic/claude-sonnet-5-5", "off")["reasoning"]["enabled"], false);
         assert!(effort("mistral", "mistral-large-latest", "low").as_object().unwrap().is_empty());
+        // GPT models on other hosts.
+        assert_eq!(effort("abacus", "gpt-5", "medium")["reasoning_effort"], "medium");
+        assert_eq!(effort("custom", "openai.gpt-5.2", "max")["reasoning_effort"], "xhigh");
+        assert_eq!(effort("custom-work", "o3", "off")["reasoning_effort"], "low");
+        assert_eq!(effort("openrouter", "openai/gpt-5.1", "off")["reasoning"]["effort"], "none");
+        assert_eq!(effort("openrouter", "anthropic/claude-opus-5-5", "max")["reasoning"]["effort"], "xhigh");
+        assert!(effort("abacus", "gpt-4.1", "low").as_object().unwrap().is_empty());
     }
 
     #[test]
