@@ -36,7 +36,17 @@ export function StepCard({ tool, result, active, approval }: { tool: ToolUse; re
         </span>
         <span className="step-verb">{verb}</span>
         <span className="step-target">{target}</span>
-        {extra && <span className={`step-extra ${isDiff ? "diffstat" : ""}`}>{extra}</span>}
+        {extra && (
+          <span className={`step-extra ${isDiff ? "diffstat" : ""}`}>
+            {isDiff && /^\+\d+ −\d+$/.test(extra) ? (
+              <>
+                <em>{extra.split(" ")[0]}</em> <i>{extra.split(" ")[1]}</i>
+              </>
+            ) : (
+              extra
+            )}
+          </span>
+        )}
         <span className="step-status">
           {status === "running" && <Loader2 size={13} className="spin" />}
           {status === "done" && <Check size={13} />}
