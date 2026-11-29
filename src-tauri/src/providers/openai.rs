@@ -164,22 +164,40 @@ pub async fn stream(
     }
     apply_reasoning(&mut body, req.provider, base, is_openai, req.model, req.thinking);
 
-    let mut b = http.post(format!("{base}/chat/completions")).json(&body);
-    if let Some(k) = key.filter(|k| !k.is_empty()) {
-        b = b.bearer_auth(k);
-    }
-    if base.contains("openrouter.ai") {
-        b = b.header("X-Title", "Casylum");
-    }
-    let resp = b.send().await?;
-    if resp.status().as_u16() == 400 {
+    let send = |body: &Value| {
+        let mut b = http.post(format!("{base}/chat/completions")).json(body);
+        if let Some(k) = key.filter(|k| !k.is_empty()) {
+            b = b.bearer_auth(k);
+        }
+        if base.contains("openrouter.ai") {
+            b = b.header("X-Title", "Casylum");
+        }
+        b.send()
+    };
+    let mut resp = send(&body).await?;
+    let mut retried = false;
+    while matches!(resp.status().as_u16(), 400 | 422) {
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
         // Groq (and servers copying it) answer 400 when the model wrote a tool
         // call it couldn't parse. That's the model's mistake, so let it retry.
-        let body = resp.text().await.unwrap_or_default();
-        if body.contains("tool_use_failed") || body.contains("Failed to call a function") || body.contains("failed_generation") {
+        if text.contains("tool_use_failed") || text.contains("Failed to call a function") || text.contains("failed_generation") {
             return Ok(Turn { content: vec![], stop: StopReason::BadToolCall, usage: Usage::default() });
         }
-        return Err(anyhow!("{} returned 400 Bad Request: {}", req.provider, error_message(&body)));
+        // A host that doesn't take the thinking setting: send again without it
+        // rather than failing the whole request.
+        let had_reasoning = REASONING_FIELDS.iter().any(|f| body.get(*f).is_some());
+        if !retried && had_reasoning {
+            retried = true;
+            if let Some(o) = body.as_object_mut() {
+                for f in REASONING_FIELDS {
+                    o.remove(*f);
+                }
+            }
+            resp = send(&body).await?;
+            continue;
+        }
+        return Err(anyhow!("{} returned {status}: {}", req.provider, error_message(&text)));
     }
     let resp = check(resp, req.provider).await?;
     let mut sse = Sse::new(resp);
@@ -380,8 +398,35 @@ fn apply_reasoning(body: &mut Value, provider: &str, base: &str, is_openai: bool
             "medium" => body["thinking_budget"] = json!(8192),
             _ => {}
         }
+    } else if provider != "xai" {
+        // Any other host: a known reasoning model gets the standard field.
+        // Hosts that don't take it are retried without it (see `stream`).
+        if let Some(always_on) = reasoning_family(&m) {
+            body["reasoning_effort"] = json!(if level == "off" && !always_on { "none" } else { clamp3(level) });
+        }
     }
 }
+
+/// Model families that reason, wherever they're hosted. `Some(true)` for
+/// models that always think (no "off"), `Some(false)` for ones that can
+/// switch it off. Mirrors `reasoningFamily` in src/lib/models.ts.
+pub fn reasoning_family(m: &str) -> Option<bool> {
+    use std::sync::OnceLock;
+    static ALWAYS: OnceLock<regex::Regex> = OnceLock::new();
+    static HYBRID: OnceLock<regex::Regex> = OnceLock::new();
+    let always = ALWAYS.get_or_init(|| regex::Regex::new(r"^(deepseek-r1|deepseek-reasoner|qwq|kimi-k2-thinking|magistral|minimax-m\d)|thinking|reasoning").unwrap());
+    let hybrid = HYBRID.get_or_init(|| {
+        regex::Regex::new(r"^(claude-(3-7|(opus|sonnet|haiku)-[4-9]|fable|mythos)|gemini-(2\.5|[3-9])|deepseek-(v3\.[1-9]|v[4-9])|qwen3|qwen-(plus|flash|turbo)|glm-(4\.[5-9]|[5-9])|grok-3-mini)").unwrap()
+    });
+    if always.is_match(m) {
+        return Some(true);
+    }
+    let not_chat = ["coder", "instruct", "image", "tts", "embed", "-vl"];
+    (hybrid.is_match(m) && !not_chat.iter().any(|w| m.contains(w))).then_some(false)
+}
+
+/// Fields `apply_reasoning` may add, removed when a host rejects them.
+const REASONING_FIELDS: &[&str] = &["reasoning_effort", "reasoning", "thinking", "enable_thinking", "thinking_budget"];
 
 /// Alibaba models that switch thinking on and off with `enable_thinking`.
 fn qwen_hybrid(m: &str) -> bool {
@@ -427,6 +472,12 @@ mod tests {
         assert_eq!(effort("openrouter", "openai/gpt-5.2", "max")["reasoning"]["effort"], "xhigh");
         assert_eq!(effort("openrouter", "anthropic/claude-sonnet-5-5", "off")["reasoning"]["enabled"], false);
         assert!(effort("mistral", "mistral-large-latest", "low").as_object().unwrap().is_empty());
+        // Known reasoning families on any host.
+        assert_eq!(effort("together", "deepseek-ai/DeepSeek-R1", "off")["reasoning_effort"], "low");
+        assert_eq!(effort("abacus", "claude-sonnet-5-5", "off")["reasoning_effort"], "none");
+        assert_eq!(effort("ollama", "qwen3:8b", "medium")["reasoning_effort"], "medium");
+        assert!(effort("ollama", "qwen3-coder", "medium").get("reasoning_effort").is_none());
+        assert!(effort("xai", "grok-4", "medium").get("reasoning_effort").is_none());
         // GPT models on other hosts.
         assert_eq!(effort("abacus", "gpt-5", "medium")["reasoning_effort"], "medium");
         assert_eq!(effort("custom", "openai.gpt-5.2", "max")["reasoning_effort"], "xhigh");

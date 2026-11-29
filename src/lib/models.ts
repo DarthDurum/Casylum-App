@@ -129,6 +129,16 @@ const REASONING_FAMILY =
   /^(o\d|gpt-5|gpt-oss|claude-(3-7|(opus|sonnet|haiku)-[4-9]|fable|mythos)|gemini-(2\.5|[3-9])|deepseek-(r1|v3\.[1-9]|reasoner)|qwen3|qwq|grok-(3-mini|4|code)|glm-(4\.[5-9]|[5-9])|kimi-k2-thinking|magistral|minimax-m|.*thinking)/;
 
 /**
+ * Model families that reason wherever they're hosted: "always" thinks (no
+ * off), "hybrid" can switch it off. Mirrors `reasoning_family` in openai.rs.
+ */
+export function reasoningFamily(bare: string): "always" | "hybrid" | null {
+  if (/^(deepseek-r1|deepseek-reasoner|qwq|kimi-k2-thinking|magistral|minimax-m\d)|thinking|reasoning/.test(bare)) return "always";
+  const hybrid = /^(claude-(3-7|(opus|sonnet|haiku)-[4-9]|fable|mythos)|gemini-(2\.5|[3-9])|deepseek-(v3\.[1-9]|v[4-9])|qwen3|qwen-(plus|flash|turbo)|glm-(4\.[5-9]|[5-9])|grok-3-mini)/;
+  return hybrid.test(bare) && !/coder|instruct|image|tts|embed|-vl/.test(bare) ? "hybrid" : null;
+}
+
+/**
  * The thinking levels a model can use, or null when the setting does nothing
  * for it. Mirrors the provider adapters in src-tauri/src/providers
  * (anthropic.rs `adaptive`, gemini.rs `apply_thinking`, openai.rs `apply_reasoning`).
@@ -169,6 +179,12 @@ export function thinkingLevels(provider: string, model: string): ThinkingLevel[]
   if (provider === "qwen" && /^(qwen3|qwen-plus|qwen-flash|qwen-turbo)/.test(bare) && !/coder|instruct|thinking|-vl|-mt|max/.test(bare)) {
     return ["off", "low", "medium", "high"];
   }
+  // Any other host (Abacus, Together, Fireworks, Ollama, custom gateways…):
+  // a known reasoning model gets the standard reasoning_effort field.
+  if (provider === "xai") return null;
+  const family = reasoningFamily(bare);
+  if (family === "always") return ["low", "medium", "high"];
+  if (family === "hybrid") return ["off", "low", "medium", "high"];
   return null;
 }
 
