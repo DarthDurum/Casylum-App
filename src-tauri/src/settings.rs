@@ -22,7 +22,10 @@ pub struct Settings {
     pub provider: String,
     pub model: String,
     pub permission_mode: PermissionMode,
+    /// "dark", "light" or "system".
     pub theme: String,
+    /// Colour theme id; each has a dark and a light variant.
+    pub palette: String,
     pub ollama_base_url: String,
     pub custom_base_url: String,
     pub lmstudio_base_url: String,
@@ -40,6 +43,7 @@ impl Default for Settings {
             model: "claude-opus-5-5".into(),
             permission_mode: PermissionMode::Ask,
             theme: "dark".into(),
+            palette: "casylum".into(),
             ollama_base_url: "http://localhost:11434/v1".into(),
             custom_base_url: String::new(),
             lmstudio_base_url: "http://localhost:1234/v1".into(),

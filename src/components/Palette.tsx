@@ -3,6 +3,7 @@ import { Search } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useStore } from "../store";
 import { modelLabel } from "../lib/models";
+import { THEMES } from "../lib/themes";
 
 interface Cmd {
   id: string;
@@ -38,7 +39,9 @@ export function Palette() {
       { id: "skills", label: "Skills: manage", run: () => st().openSettings("skills") },
       { id: "mcp", label: "MCP servers: manage", run: () => st().openSettings("mcp") },
       { id: "new-project", label: "New project…", run: () => st().editProject(null) },
-      { id: "theme", label: "Toggle light / dark theme", run: () => void st().updateSettings({ theme: st().settings?.theme === "light" ? "dark" : "light" }) },
+      { id: "theme", label: "Toggle light / dark theme", hint: "Ctrl Shift L", run: () => st().toggleTheme() },
+      { id: "theme-system", label: "Appearance: follow system", run: () => void st().updateSettings({ theme: "system" }) },
+      ...THEMES.map((th) => ({ id: `theme-${th.id}`, label: `Theme: ${th.name}`, hint: th.variants.join(" / "), run: () => void st().updateSettings({ palette: th.id }) })),
       { id: "panel", label: "Toggle side panel", hint: "Ctrl \\", run: () => st().togglePanel() },
       { id: "plan", label: "Show plan", run: () => st().setPanel("plan") },
       { id: "changes", label: "Show changes", run: () => st().setPanel("changes") },

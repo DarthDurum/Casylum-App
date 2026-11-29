@@ -56,6 +56,9 @@ export default function App() {
       } else if (k === "`") {
         e.preventDefault();
         st.setPanel("terminal");
+      } else if (k === "l" && e.shiftKey) {
+        e.preventDefault();
+        st.toggleTheme();
       } else if (k === "o") {
         e.preventDefault();
         void open({ directory: true }).then((d) => {

@@ -30,7 +30,10 @@ export interface Settings {
   provider: string;
   model: string;
   permission_mode: PermissionMode;
-  theme: "dark" | "light";
+  /** Light or dark variant of the colour theme, or follow the OS. */
+  theme: "dark" | "light" | "system";
+  /** Colour theme id, see lib/themes.ts. */
+  palette: string;
   ollama_base_url: string;
   custom_base_url: string;
   lmstudio_base_url: string;

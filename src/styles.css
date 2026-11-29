@@ -6,6 +6,8 @@
   --radius: 10px;
   --radius-sm: 7px;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  /* The logo: a rounded hexagon ring with an open centre. */
+  --logo-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M23.13 10.50A3.00 3.00 0 0 1 23.13 13.50L18.87 20.89A3.00 3.00 0 0 1 16.27 22.39L7.73 22.39A3.00 3.00 0 0 1 5.13 20.89L0.87 13.50A3.00 3.00 0 0 1 0.87 10.50L5.13 3.11A3.00 3.00 0 0 1 7.73 1.61L16.27 1.61A3.00 3.00 0 0 1 18.87 3.11ZM17.13 11.30A1.40 1.40 0 0 1 17.13 12.70L15.17 16.09A1.40 1.40 0 0 1 13.96 16.79L10.04 16.79A1.40 1.40 0 0 1 8.83 16.09L6.87 12.70A1.40 1.40 0 0 1 6.87 11.30L8.83 7.91A1.40 1.40 0 0 1 10.04 7.21L13.96 7.21A1.40 1.40 0 0 1 15.17 7.91Z'/%3E%3C/svg%3E");
 }
 
 [data-theme="dark"] {
@@ -23,8 +25,8 @@
   --accent: #a3a8f0;
   --accent-2: #8fd3dc;
   --accent-ink: #15172e;
-  --accent-soft: rgba(163, 168, 240, 0.12);
-  --accent-soft-strong: rgba(163, 168, 240, 0.3);
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --accent-soft-strong: color-mix(in srgb, var(--accent) 30%, transparent);
   --mint: #7fd1a8;
   --rose: #f09a9a;
   --sky: #8cbaf2;
@@ -55,8 +57,8 @@
   --accent: #5a60c8;
   --accent-2: #2a8f9c;
   --accent-ink: #ffffff;
-  --accent-soft: rgba(90, 96, 200, 0.09);
-  --accent-soft-strong: rgba(90, 96, 200, 0.22);
+  --accent-soft: color-mix(in srgb, var(--accent) 9%, transparent);
+  --accent-soft-strong: color-mix(in srgb, var(--accent) 22%, transparent);
   --mint: #237a50;
   --rose: #c94848;
   --sky: #2e6bc4;
@@ -193,6 +195,9 @@ kbd {
 .btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   gap: 7px;
   height: 32px;
   padding: 0 13px;
@@ -305,17 +310,52 @@ kbd {
   padding: 4px 10px 14px;
 }
 .brand-mark {
-  /* A lens: an iris-to-water ring around an open centre. */
+  /* A lens: an iris-to-water hexagon ring around an open centre. */
   width: 20px;
   height: 20px;
-  border-radius: 50%;
+  flex-shrink: 0;
   background: conic-gradient(from 200deg, var(--accent), var(--accent-2), var(--accent));
-  -webkit-mask: radial-gradient(circle, transparent 0 34%, #000 36%);
-  mask: radial-gradient(circle, transparent 0 34%, #000 36%);
+  -webkit-mask: var(--logo-mask) center / contain no-repeat;
+  mask: var(--logo-mask) center / contain no-repeat;
+}
+.brand > span:not([class]) {
+  white-space: nowrap;
+}
+.brand-by {
+  /* LarpAI Labs wordmark, tinted from the theme so it works on light and dark. */
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 14px;
+  margin-left: 2px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line-2);
+}
+.brand-by i {
+  display: block;
+  width: 72px;
+  max-width: 100%;
+  height: 11px;
+  background: var(--muted);
+  -webkit-mask: url("./assets/larpai-labs.png") left center / contain no-repeat;
+  mask: url("./assets/larpai-labs.png") left center / contain no-repeat;
+  transition: background-color 0.15s;
+}
+.brand:hover .brand-by i {
+  background-color: var(--text-2);
 }
 .brand.big {
   font-size: 26px;
   justify-content: center;
+}
+.brand.big .brand-by {
+  height: 22px;
+  margin-left: 6px;
+  padding-left: 14px;
+}
+.brand.big .brand-by i {
+  width: 116px;
+  height: 18px;
 }
 .brand.big .brand-mark {
   width: 28px;
@@ -1110,14 +1150,43 @@ kbd {
 }
 .step-body,
 .step-approval {
-  /* Indented under the step, hung off a hairline like a transcript. */
-  margin: 2px 0 8px 16px;
-  padding: 4px 8px 4px 20px;
-  border-left: 1px solid var(--line-2);
+  /* Hangs off the step's icon: a short rounded elbow leads into the output. */
+  position: relative;
+  margin: 0 0 8px;
+  padding: 4px 8px 2px 36px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   align-items: flex-start;
+  --conn: var(--line-2);
+}
+.step-body::before,
+.step-approval::before {
+  content: "";
+  position: absolute;
+  left: 16.25px;
+  top: -2px;
+  width: 13px;
+  height: 25px;
+  border-left: 1.5px solid var(--conn);
+  border-bottom: 1.5px solid var(--conn);
+  border-bottom-left-radius: 9px;
+  pointer-events: none;
+}
+.step-done > .step-body {
+  --conn: color-mix(in srgb, var(--mint) 45%, var(--line-2));
+}
+.step-error > .step-body {
+  --conn: color-mix(in srgb, var(--rose) 55%, var(--line-2));
+}
+.step-ask > .step-approval {
+  --conn: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.step:has(> .step-body) .step-icon {
+  /* The open step's icon becomes the top of the connector. */
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text-2);
 }
 .step-output {
   width: 100%;
@@ -1191,10 +1260,9 @@ kbd {
 .empty-mark {
   width: 44px;
   height: 44px;
-  border-radius: 50%;
   background: conic-gradient(from 200deg, var(--accent), var(--accent-2), var(--accent));
-  -webkit-mask: radial-gradient(circle, transparent 0 36%, #000 38%);
-  mask: radial-gradient(circle, transparent 0 36%, #000 38%);
+  -webkit-mask: var(--logo-mask) center / contain no-repeat;
+  mask: var(--logo-mask) center / contain no-repeat;
 }
 .suggestions {
   display: grid;
@@ -2170,11 +2238,13 @@ body.dragging .panel-drag {
   position: fixed;
   right: 18px;
   bottom: 18px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  max-width: 420px;
-  padding: 12px 12px 12px 14px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  column-gap: 12px;
+  row-gap: 10px;
+  width: min(360px, calc(100vw - 36px));
+  padding: 14px 12px 12px 14px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -2183,13 +2253,46 @@ body.dragging .panel-drag {
   animation: rise 0.2s var(--ease);
   color: var(--accent);
 }
+.update-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+}
 .update-text {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  padding-top: 1px;
   color: var(--text);
   font-size: 13px;
+}
+.update-actions {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.update-actions .link-btn {
+  margin-right: auto;
+}
+.update-progress {
+  display: block;
+  height: 3px;
+  margin-top: 6px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.update-progress span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s;
 }
 .update-text .small {
   overflow-wrap: anywhere;
@@ -2815,4 +2918,104 @@ body.dragging .panel-drag {
   font-size: 10.5px;
   font-weight: 600;
   color: var(--mint);
+}
+
+/* ---------- appearance ---------- */
+.field-note {
+  font-weight: 400;
+}
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-2);
+  text-align: left;
+  transition: border-color 0.12s, background 0.12s;
+}
+.theme-card:hover {
+  border-color: var(--line-2);
+  background: var(--hover);
+}
+.theme-card.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.theme-preview {
+  display: flex;
+  height: 58px;
+  border-radius: 8px;
+  overflow: hidden;
+  margin-bottom: 6px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
+}
+.tp-half {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  position: relative;
+}
+.tp-half i {
+  width: 22%;
+  border-right: 1px solid;
+}
+.tp-half.cur::after {
+  /* Marks the variant showing right now. */
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--accent);
+}
+.tp-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 7px;
+  min-width: 0;
+}
+.tp-lines b {
+  display: block;
+  height: 4px;
+  width: 85%;
+  border-radius: 2px;
+  opacity: 0.85;
+}
+.tp-dots {
+  display: flex;
+  gap: 3px;
+  margin-top: auto;
+}
+.tp-dots em {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.theme-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.theme-name svg {
+  color: var(--accent);
+}
+.theme-variants {
+  padding: 0 4px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--muted);
 }

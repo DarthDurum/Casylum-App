@@ -9,6 +9,14 @@ function cssVar(name: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
+const termTheme = () => ({
+  background: cssVar("--surface"),
+  foreground: cssVar("--text"),
+  cursor: cssVar("--accent"),
+  // A plain colour: the theme tokens may be color-mix(), which xterm can't parse.
+  selectionBackground: /^#[0-9a-f]{6}$/i.test(cssVar("--accent")) ? cssVar("--accent") + "4d" : "rgba(128, 128, 128, 0.3)",
+});
+
 /** One shell per project, kept alive while the panel is mounted. */
 export function TerminalView({ cwd, visible }: { cwd: string; visible: boolean }) {
   const host = useRef<HTMLDivElement>(null);
@@ -24,12 +32,7 @@ export function TerminalView({ cwd, visible }: { cwd: string; visible: boolean }
       lineHeight: 1.25,
       cursorBlink: true,
       allowProposedApi: true,
-      theme: {
-        background: cssVar("--surface"),
-        foreground: cssVar("--text"),
-        cursor: cssVar("--accent"),
-        selectionBackground: cssVar("--accent-soft-strong"),
-      },
+      theme: termTheme(),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -58,10 +61,14 @@ export function TerminalView({ cwd, visible }: { cwd: string; visible: boolean }
       }
     });
     ro.observe(host.current);
+    // Follow theme changes without restarting the shell.
+    const retheme = () => (term.options.theme = termTheme());
+    window.addEventListener("casylum-theme", retheme);
 
     return () => {
       disposed = true;
       ro.disconnect();
+      window.removeEventListener("casylum-theme", retheme);
       unlisten.forEach((u) => u());
       if (idRef.current) void api.ptyKill(idRef.current);
       term.dispose();

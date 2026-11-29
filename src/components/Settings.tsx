@@ -7,11 +7,13 @@ import { useUpdates } from "../lib/updates";
 import { SkillsPane } from "./Skills";
 import { McpPane } from "./Mcp";
 import type { SettingsTab } from "../store";
+import { THEMES, resolveMode } from "../lib/themes";
 
 const TABS: Array<[SettingsTab, string]> = [
   ["providers", "Providers & keys"],
   ["mcp", "MCP servers"],
   ["skills", "Skills"],
+  ["appearance", "Appearance"],
   ["general", "General"],
 ];
 
@@ -63,18 +65,9 @@ export function SettingsModal() {
               {shown.length === 0 && <p className="muted small">No provider matches “{filter}”. Use Custom (OpenAI-compatible) for any other API.</p>}
             </>
           )}
+          {tab === "appearance" && <AppearancePane />}
           {tab === "general" && (
             <div className="form">
-              <label>
-                <span>Theme</span>
-                <div className="seg">
-                  {(["dark", "light"] as const).map((t) => (
-                    <button key={t} className={settings.theme === t ? "on" : ""} onClick={() => update({ theme: t })}>
-                      {t === "dark" ? "Dark" : "Light"}
-                    </button>
-                  ))}
-                </div>
-              </label>
               <label>
                 <span>When the agent wants to change things</span>
                 <div className="seg">
@@ -97,6 +90,73 @@ export function SettingsModal() {
         </div>
       </div>
     </Modal>
+  );
+}
+
+function AppearancePane() {
+  const settings = useStore((s) => s.settings)!;
+  const update = useStore((s) => s.updateSettings);
+  const mode = resolveMode(settings.theme);
+  return (
+    <div className="form">
+      <label>
+        <span>Mode</span>
+        <div className="seg">
+          {(
+            [
+              ["dark", "Dark"],
+              ["light", "Light"],
+              ["system", "Match system"],
+            ] as const
+          ).map(([v, l]) => (
+            <button key={v} className={settings.theme === v ? "on" : ""} onClick={() => update({ theme: v })}>
+              {l}
+            </button>
+          ))}
+        </div>
+        <small className="muted small field-note">The sun and moon button in the sidebar (Ctrl+Shift+L) switches between the light and dark version of your theme.</small>
+      </label>
+      <div className="form-field">
+        <span>Theme</span>
+        <div className="theme-grid" role="radiogroup" aria-label="Theme">
+          {THEMES.map((th) => (
+            <button
+              key={th.id}
+              role="radio"
+              aria-checked={settings.palette === th.id}
+              className={`theme-card ${settings.palette === th.id || (!settings.palette && th.id === "casylum") ? "on" : ""}`}
+              onClick={() => update({ palette: th.id })}
+            >
+              <span className="theme-preview">
+                {(["dark", "light"] as const).map((m) => {
+                  const k = th[m];
+                  return (
+                    <span key={m} className={`tp-half ${mode === m ? "cur" : ""}`} style={{ background: k.bg }}>
+                      <i style={{ background: k.canvas, borderColor: k.line }} />
+                      <span className="tp-lines">
+                        <b style={{ background: k.text }} />
+                        <b style={{ background: k.muted, width: "60%" }} />
+                        <span className="tp-dots">
+                          <em style={{ background: k.accent }} />
+                          <em style={{ background: k["accent-2"] }} />
+                          <em style={{ background: k.mint }} />
+                          <em style={{ background: k.rose }} />
+                        </span>
+                      </span>
+                    </span>
+                  );
+                })}
+              </span>
+              <span className="theme-name">
+                {th.name}
+                {settings.palette === th.id && <Check size={13} />}
+              </span>
+              <span className="theme-variants">{th.variants.join(" · ")}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
