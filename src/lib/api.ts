@@ -37,6 +37,19 @@ export interface Settings {
   recent_projects: string[];
   disabled_skills: string[];
   auto_update: boolean;
+  /** Models hidden from the model picker, as "<provider>:<model>". */
+  disabled_models: string[];
+  /** OpenAI-compatible endpoints the user added and named. */
+  custom_providers: CustomProvider[];
+}
+
+/** A provider the user added. Its key is in the keychain under `id`. */
+export interface CustomProvider {
+  id: string;
+  name: string;
+  base_url: string;
+  /** Model ids to offer when the endpoint can't list its models. */
+  models: string[];
 }
 
 export interface Provider {
@@ -53,6 +66,8 @@ export interface Provider {
   local: boolean;
   /** Supports tool calling. Without it the model can chat but not edit files or run commands. */
   tools: boolean;
+  /** Added by the user in Settings. */
+  custom: boolean;
   has_key: boolean;
   key_hint: string | null;
 }

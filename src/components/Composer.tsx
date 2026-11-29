@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ArrowUp, Check, ChevronDown, Paperclip, RefreshCw, Shield, ShieldCheck, ShieldOff, Square } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import type { Attachment, PermissionMode } from "../lib/api";
+import type { Attachment, PermissionMode, Provider } from "../lib/api";
 import { AttachmentRow, readPastedImages, readPaths } from "./Attachments";
 import { modelLabel, resolveTypedModel, type ModelInfo } from "../lib/models";
+import { isModelEnabled } from "../lib/modelPrefs";
 import { useChat, useStore } from "../store";
 
 const MODES: Record<PermissionMode, { label: string; hint: string; icon: any }> = {
@@ -211,6 +212,8 @@ function ModelMenu({ close }: { close: () => void }) {
     }
   };
   const visible = active.length ? usable.filter((p) => active.includes(p.id)) : usable;
+  // Models switched off in Settings stay out of the picker.
+  const enabledModels = (p: Provider): ModelInfo[] => (models[p.id]?.models ?? p.models.map((id) => ({ id }))).filter((m) => isModelEnabled(settings, p.id, m.id));
 
   useEffect(() => {
     for (const p of usable) if (!models[p.id] && !loading[p.id]) void loadModels(p.id);
@@ -233,7 +236,7 @@ function ModelMenu({ close }: { close: () => void }) {
             </button>
             {usable.map((p) => {
               const on = active.includes(p.id);
-              const count = models[p.id]?.models.length;
+              const count = models[p.id] ? enabledModels(p).length : undefined;
               return (
                 <button
                   key={p.id}
@@ -259,7 +262,7 @@ function ModelMenu({ close }: { close: () => void }) {
           e.preventDefault();
           if (!query.trim()) return;
           // Send the model to the provider that lists it, not whichever one is active.
-          const lists = visible.map((p) => ({ provider: p.id, models: models[p.id]?.models ?? p.models.map((id) => ({ id })) }));
+          const lists = visible.map((p) => ({ provider: p.id, models: enabledModels(p) }));
           const r = resolveTypedModel(query, lists, settings.provider);
           pick(r.provider, r.model);
         }}
@@ -269,13 +272,13 @@ function ModelMenu({ close }: { close: () => void }) {
       {usable.length === 0 && <div className="menu-note">Add an API key to choose a model.</div>}
       {visible.map((p) => {
         const list = models[p.id];
-        const all: ModelInfo[] = list?.models ?? p.models.map((id) => ({ id }));
+        const all = enabledModels(p);
         // Searching a provider's name ("abacus") shows all of its models.
         const providerHit = !!q && (p.name.toLowerCase().includes(q) || p.id.includes(q));
         const shown = q && !providerHit ? all.filter((m) => m.id.toLowerCase().includes(q) || modelLabel(m.id, all).toLowerCase().includes(q)) : all;
         if (q && shown.length === 0) return null;
         // A local endpoint that isn't set up yet has nothing to offer.
-        if (list && all.length === 0) return null;
+        if (all.length === 0 && (list || !loading[p.id])) return null;
         return (
           <div key={p.id} className="menu-group">
             <div className="menu-label">
@@ -324,7 +327,7 @@ function ModelMenu({ close }: { close: () => void }) {
 }
 
 /** A stable color per provider for the dot rail. */
-function providerColor(id: string): string {
+export function providerColor(id: string): string {
   const fixed: Record<string, string> = {
     anthropic: "#d97757",
     openai: "#10a37f",

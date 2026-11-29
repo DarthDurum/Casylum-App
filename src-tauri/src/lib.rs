@@ -52,10 +52,10 @@ struct ProviderStatus {
 async fn list_providers() -> Vec<ProviderStatus> {
     // Keychain reads can block (unlock prompts), so keep them off the main thread.
     tauri::async_runtime::spawn_blocking(|| {
-        providers::catalog()
+        providers::all(&settings::load())
             .into_iter()
             .map(|info| {
-                let hint = keys::hint(info.id);
+                let hint = keys::hint(&info.id);
                 ProviderStatus { has_key: hint.is_some(), key_hint: hint, info }
             })
             .collect()

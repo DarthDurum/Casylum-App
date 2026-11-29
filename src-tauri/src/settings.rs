@@ -31,6 +31,23 @@ pub struct Settings {
     pub disabled_skills: Vec<String>,
     /// Download updates in the background and install them on quit.
     pub auto_update: bool,
+    /// Models hidden from the model picker, as "<provider>:<model>".
+    pub disabled_models: Vec<String>,
+    /// OpenAI-compatible endpoints the user added and named.
+    pub custom_providers: Vec<CustomProvider>,
+}
+
+/// A user-added OpenAI-compatible provider. Its key lives in the keychain
+/// under `id`, like any other provider's.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct CustomProvider {
+    /// Stable id, "custom-<something>". Never shown.
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    /// Model ids to offer when the endpoint can't list its models.
+    pub models: Vec<String>,
 }
 
 impl Default for Settings {
@@ -46,6 +63,8 @@ impl Default for Settings {
             recent_projects: vec![],
             disabled_skills: vec![],
             auto_update: true,
+            disabled_models: vec![],
+            custom_providers: vec![],
         }
     }
 }

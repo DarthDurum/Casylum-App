@@ -70,6 +70,8 @@ let settings: Settings = {
   recent_projects: ["/Users/you/code/shopfront"],
   disabled_skills: [],
   auto_update: true,
+  disabled_models: ["anthropic:claude-haiku-5-5"],
+  custom_providers: [{ id: "custom-work-gateway-x1y2", name: "Work gateway", base_url: "https://llm.internal.example.com/v1", models: [] }],
 };
 
 export function installMock() {
@@ -92,7 +94,11 @@ export function installMock() {
             { id: "groq", name: "Groq", needs_key: true, models: ["openai/gpt-oss-120b"], key_url: "", base_url: "https://api.groq.com/openai/v1", url_setting: null, local: false, tools: true, has_key: true, key_hint: null },
             { id: "perplexity", name: "Perplexity", needs_key: true, models: ["sonar-pro"], key_url: "", base_url: "https://api.perplexity.ai", url_setting: null, local: false, tools: false, has_key: false, key_hint: null },
             { id: "ollama", name: "Ollama (local)", needs_key: false, models: ["qwen3-coder"], key_url: "", base_url: "http://localhost:11434/v1", url_setting: "ollama_base_url", local: true, tools: true, has_key: false, key_hint: null },
-          ];
+            { id: "mistral", name: "Mistral", needs_key: true, models: ["mistral-large-latest"], key_url: "https://console.mistral.ai/api-keys", base_url: "https://api.mistral.ai/v1", url_setting: null, local: false, tools: true, has_key: false, key_hint: null },
+            { id: "deepseek", name: "DeepSeek", needs_key: true, models: ["deepseek-chat"], key_url: "https://platform.deepseek.com/api_keys", base_url: "https://api.deepseek.com/v1", url_setting: null, local: false, tools: true, has_key: false, key_hint: null },
+            { id: "custom", name: "Custom (OpenAI-compatible)", needs_key: false, models: [], key_url: "", base_url: "", url_setting: "custom_base_url", local: false, tools: true, has_key: false, key_hint: null },
+            ...settings.custom_providers.map((c) => ({ id: c.id, name: c.name, needs_key: false, models: c.models, key_url: "", base_url: c.base_url, url_setting: null, local: false, tools: true, custom: true, has_key: false, key_hint: null })),
+          ].map((p) => ({ custom: false, ...p }));
         case "list_models": {
           const lists: Record<string, Array<{ id: string; name?: string }>> = {
             anthropic: [
@@ -101,6 +107,7 @@ export function installMock() {
               { id: "claude-haiku-5-5", name: "Claude Haiku 5.5" },
             ],
             gemini: [{ id: "gemini-4-argon", name: "Gemini 4 Argon" }, { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro" }],
+            "custom-work-gateway-x1y2": [{ id: "gpt-5" }, { id: "claude-sonnet-5-5" }, { id: "qwen3-coder-480b" }],
           };
           return { provider: args.provider, models: lists[args.provider] ?? [], source: "live", fetched_at: Date.now(), error: null };
         }
