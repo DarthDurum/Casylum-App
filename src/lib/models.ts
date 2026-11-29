@@ -110,33 +110,69 @@ export const THINKING_LABELS: Record<ThinkingLevel, { label: string; hint: strin
   max: { label: "Max", hint: "Slowest, most thorough" },
 };
 
+const ALL_LEVELS: ThinkingLevel[] = ["off", "low", "medium", "high", "xhigh", "max"];
+
+/** "openai/gpt-5.2:free" -> "gpt-5.2" */
+const bareModel = (model: string) => (model.toLowerCase().split("/").pop() ?? "").split(":")[0];
+
+/** GPT-5 minor version: "gpt-5" -> 0, "gpt-5.2-codex" -> 2, anything else -> null. */
+function gpt5Minor(m: string): number | null {
+  const r = /^gpt-5(?:\.(\d+))?(?:-|$)/.exec(m);
+  return r ? Number(r[1] ?? 0) : null;
+}
+
+const openaiReasoning = (m: string) => /^o\d/.test(m) || (gpt5Minor(m) !== null && !m.includes("-chat") && !m.includes("-pro"));
+const openaiXhigh = (m: string) => (gpt5Minor(m) ?? 0) >= 2 || m.includes("codex-max");
+
+/** Models OpenRouter can steer with its `reasoning` setting. */
+const REASONING_FAMILY =
+  /^(o\d|gpt-5|gpt-oss|claude-(3-7|(opus|sonnet|haiku)-[4-9]|fable|mythos)|gemini-(2\.5|[3-9])|deepseek-(r1|v3\.[1-9]|reasoner)|qwen3|qwq|grok-(3-mini|4|code)|glm-(4\.[5-9]|[5-9])|kimi-k2-thinking|magistral|minimax-m|.*thinking)/;
+
 /**
  * The thinking levels a model can use, or null when the setting does nothing
- * for it. Mirrors the provider adapters in src-tauri/src/providers.
+ * for it. Mirrors the provider adapters in src-tauri/src/providers
+ * (anthropic.rs `adaptive`, gemini.rs `apply_thinking`, openai.rs `apply_reasoning`).
  */
 export function thinkingLevels(provider: string, model: string): ThinkingLevel[] | null {
   const m = model.toLowerCase();
+  const bare = bareModel(model);
   if (provider === "anthropic") {
     if (/claude-3-(?!7)|claude-2|claude-instant/.test(m)) return null;
-    // Opus 4.6 and Sonnet 4.6 have no extra-high step.
-    const all: ThinkingLevel[] = ["off", "low", "medium", "high", "xhigh", "max"];
-    return m.includes("-4-6") ? all.filter((l) => l !== "xhigh") : all;
+    // Fable, Mythos and Opus 5.5 always think: "off" would only mean "low".
+    if (/fable|mythos|opus-5-5/.test(m)) return ALL_LEVELS.filter((l) => l !== "off");
+    // The 4.6 models have no extra-high step.
+    return m.includes("-4-6") ? ALL_LEVELS.filter((l) => l !== "xhigh") : ALL_LEVELS;
   }
   if (provider === "gemini") {
-    if (m.includes("2.0") || m.includes("1.5")) return null;
-    return m.includes("2.5") ? ["off", "low", "medium", "high", "max"] : ["low", "high"];
+    if (/gemma|2\.0|1\.5/.test(m)) return null;
+    if (m.includes("2.5")) return ["off", "low", "medium", "high", "max"];
+    // Gemini 3: Pro has low/high, Flash adds minimal and medium.
+    return m.includes("flash") ? ["off", "low", "medium", "high"] : ["low", "high"];
   }
-  const bare = m.split("/").pop() ?? m;
-  if (provider === "openai") return bare.startsWith("gpt-5") || /^o\d/.test(bare) ? ["off", "low", "medium", "high"] : null;
-  if (provider === "openrouter") return ["off", "low", "medium", "high"];
+  if (provider === "openai") {
+    if (!openaiReasoning(bare)) return null;
+    const levels: ThinkingLevel[] = /^o\d/.test(bare) || bare.includes("codex") ? ["low", "medium", "high"] : ["off", "low", "medium", "high"];
+    return openaiXhigh(bare) ? [...levels, "xhigh"] : levels;
+  }
+  if (provider === "openrouter") {
+    if (!REASONING_FAMILY.test(bare)) return null;
+    return openaiXhigh(bare) ? ["off", "low", "medium", "high", "xhigh"] : ["off", "low", "medium", "high"];
+  }
+  // OpenAI-compatible hosts, local servers and custom endpoints.
+  if (bare.startsWith("gpt-oss")) return ["low", "medium", "high"];
+  if (provider === "xai" && bare.startsWith("grok-3-mini")) return ["low", "high"];
+  if (provider === "groq" && bare.startsWith("qwen3")) return ["off", "high"];
+  if (provider === "zai" && bare.startsWith("glm-")) return ["off", "high"];
+  if (provider === "qwen" && /^(qwen3|qwen-plus|qwen-flash|qwen-turbo)/.test(bare) && !/coder|instruct|thinking|-vl|-mt|max/.test(bare)) {
+    return ["off", "low", "medium", "high"];
+  }
   return null;
 }
 
 /** The level actually used: the saved one, or the nearest the model supports below it. */
 export function effectiveThinking(level: ThinkingLevel, levels: ThinkingLevel[]): ThinkingLevel {
   if (levels.includes(level)) return level;
-  const order: ThinkingLevel[] = ["off", "low", "medium", "high", "xhigh", "max"];
-  for (let i = order.indexOf(level); i >= 0; i--) if (levels.includes(order[i])) return order[i];
+  for (let i = ALL_LEVELS.indexOf(level); i >= 0; i--) if (levels.includes(ALL_LEVELS[i])) return ALL_LEVELS[i];
   return levels[0];
 }
 

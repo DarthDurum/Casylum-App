@@ -11,6 +11,7 @@ use crate::types::{Message, StreamDelta, ToolSpec, Turn};
 use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
 use serde::Serialize;
+use serde_json::{json, Value};
 
 /// How a provider is called.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -171,6 +172,116 @@ pub async fn stream_turn(
     }
 }
 
+/// Read a tool call's arguments. Models sometimes wrap them in a code fence,
+/// encode the object twice (a JSON string holding JSON), or add text after
+/// it. Anything that still isn't an object goes to the tool layer as
+/// `__invalid`, which asks the model to retry.
+pub fn parse_tool_input(raw: &str) -> Value {
+    let mut t = raw.trim();
+    if t.is_empty() {
+        return json!({});
+    }
+    if let Some(rest) = t.strip_prefix("```") {
+        t = rest.trim_start_matches(|c: char| c.is_ascii_alphabetic()).trim();
+        t = t.strip_suffix("```").unwrap_or(t).trim();
+    }
+    let first = || serde_json::Deserializer::from_str(t).into_iter::<Value>().next().and_then(|r| r.ok());
+    match serde_json::from_str::<Value>(t).ok().or_else(first) {
+        Some(Value::Null) => json!({}),
+        Some(v @ Value::Object(_)) => v,
+        Some(Value::String(inner)) => match serde_json::from_str::<Value>(&inner) {
+            Ok(v @ Value::Object(_)) => v,
+            _ => json!({"__invalid": raw}),
+        },
+        _ => json!({"__invalid": raw}),
+    }
+}
+
+/// Make a tool call id safe for APIs that only take `[A-Za-z0-9_-]`
+/// (Anthropic), so a chat started on another provider keeps working.
+pub fn safe_id(id: &str) -> String {
+    let s: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+    if s.is_empty() { "call".into() } else { s }
+}
+
+/// Tool calls written into the reply text instead of the API's tool-call
+/// field. Local servers and some hosts don't parse every model's format, so
+/// the model "calls" a tool and nothing happens. Reads the common formats:
+/// Hermes/Qwen `<tool_call>{json}</tool_call>`, Qwen3-Coder
+/// `<function=name><parameter=k>v</parameter></function>`, Llama
+/// `<function=name>{json}</function>` and Mistral `[TOOL_CALLS][...]`.
+/// Only names in `known` count. Returns the text with the calls removed.
+pub fn calls_in_text(text: &str, known: &[ToolSpec]) -> Option<(String, Vec<(String, Value)>)> {
+    use std::sync::OnceLock;
+    static TAG: OnceLock<regex::Regex> = OnceLock::new();
+    static FUNC: OnceLock<regex::Regex> = OnceLock::new();
+    static PARAM: OnceLock<regex::Regex> = OnceLock::new();
+    if known.is_empty() || !(text.contains("<tool_call>") || text.contains("<function=") || text.contains("[TOOL_CALLS]")) {
+        return None;
+    }
+    let tag = TAG.get_or_init(|| regex::Regex::new(r"(?s)<tool_call>(.*?)(?:</tool_call>|$)").unwrap());
+    let func = FUNC.get_or_init(|| regex::Regex::new(r"(?s)<function=([A-Za-z0-9_.:-]+)>(.*?)(?:</function>|$)").unwrap());
+    let param = PARAM.get_or_init(|| regex::Regex::new(r"(?s)<parameter=([^>]+)>(.*?)</parameter>").unwrap());
+    let is_known = |n: &str| known.iter().any(|t| t.name == n);
+    let from_json = |v: &Value| -> Option<(String, Value)> {
+        let name = v["name"].as_str().or_else(|| v["function"]["name"].as_str())?;
+        let args = v.get("arguments").or_else(|| v.get("parameters")).or_else(|| v["function"].get("arguments")).cloned().unwrap_or(json!({}));
+        let args = match args {
+            Value::String(s) => parse_tool_input(&s),
+            v => v,
+        };
+        is_known(name).then(|| (name.to_string(), args))
+    };
+    let from_func = |name: &str, body: &str| -> Option<(String, Value)> {
+        if !is_known(name) {
+            return None;
+        }
+        let body = body.trim();
+        if body.starts_with('{') {
+            return Some((name.to_string(), parse_tool_input(body)));
+        }
+        let mut args = serde_json::Map::new();
+        for c in param.captures_iter(body) {
+            let v = c[2].trim_matches('\n');
+            let val = match serde_json::from_str::<Value>(v.trim()) {
+                Ok(j) if !j.is_string() => j,
+                _ => Value::String(v.to_string()),
+            };
+            args.insert(c[1].trim().to_string(), val);
+        }
+        Some((name.to_string(), Value::Object(args)))
+    };
+
+    let mut calls = vec![];
+    let mut rest = text.to_string();
+    if text.contains("<tool_call>") {
+        for c in tag.captures_iter(text) {
+            let inner = c[1].trim();
+            let call = match serde_json::from_str::<Value>(inner) {
+                Ok(v) => from_json(&v),
+                Err(_) => func.captures(inner).and_then(|f| from_func(&f[1], &f[2])),
+            };
+            calls.extend(call);
+        }
+        rest = tag.replace_all(&rest, "").to_string();
+    } else if text.contains("<function=") {
+        for f in func.captures_iter(text) {
+            calls.extend(from_func(&f[1], &f[2]));
+        }
+        rest = func.replace_all(&rest, "").to_string();
+    } else if let Some(i) = text.find("[TOOL_CALLS]") {
+        let after = text[i + "[TOOL_CALLS]".len()..].trim();
+        let v = serde_json::Deserializer::from_str(after).into_iter::<Value>().next().and_then(|r| r.ok());
+        match v {
+            Some(Value::Array(a)) => calls.extend(a.iter().filter_map(from_json)),
+            Some(v @ Value::Object(_)) => calls.extend(from_json(&v)),
+            _ => {}
+        }
+        rest = text[..i].to_string();
+    }
+    (!calls.is_empty()).then(|| (rest.trim().to_string(), calls))
+}
+
 /// Minimal Server-Sent Events reader over a reqwest response.
 pub struct Sse {
     stream: futures_util::stream::BoxStream<'static, reqwest::Result<bytes::Bytes>>,
@@ -242,14 +353,9 @@ fn find_boundary(buf: &[u8]) -> Option<(usize, usize)> {
     }
 }
 
-/// Turn a non-2xx response into a readable error.
-pub async fn check(resp: reqwest::Response, provider: &str) -> Result<reqwest::Response> {
-    if resp.status().is_success() {
-        return Ok(resp);
-    }
-    let status = resp.status();
-    let body = resp.text().await.unwrap_or_default();
-    let msg = serde_json::from_str::<serde_json::Value>(&body)
+/// The message inside an API error body, or the body itself.
+pub fn error_message(body: &str) -> String {
+    serde_json::from_str::<Value>(body)
         .ok()
         .and_then(|v| {
             v.pointer("/error/message")
@@ -257,7 +363,17 @@ pub async fn check(resp: reqwest::Response, provider: &str) -> Result<reqwest::R
                 .or_else(|| v.get("message"))
                 .and_then(|m| m.as_str().map(String::from))
         })
-        .unwrap_or(body);
+        .unwrap_or_else(|| body.to_string())
+}
+
+/// Turn a non-2xx response into a readable error.
+pub async fn check(resp: reqwest::Response, provider: &str) -> Result<reqwest::Response> {
+    if resp.status().is_success() {
+        return Ok(resp);
+    }
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    let msg = error_message(&body);
     Err(anyhow!("{provider} returned {status}: {msg}"))
 }
 

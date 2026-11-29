@@ -215,6 +215,8 @@ fn system_prompt(root: &Path, disabled: &[String]) -> String {
     s
 }
 
+const BAD_CALL: &str = "Your last tool call could not be read. Call the tool again using the tool-calling format, with arguments as a single valid JSON object that matches the tool's schema.";
+
 const NO_FOLDER: &str = "No project folder is open in this chat, so file and shell tools are unavailable. Ask the user to open a folder.";
 
 fn chat_prompt() -> String {
@@ -377,6 +379,10 @@ async fn drive(
         Ok(checkpoint.len())
     };
 
+    // Set when the model's tool call couldn't be read; sent once with the
+    // next request (not saved) so the model tries again.
+    let mut nudge: Option<&str> = None;
+    let mut retries = 0;
     for _ in 0..MAX_STEPS {
         if cancel.is_cancelled() {
             return finish(&mut session, &checkpoint);
@@ -396,11 +402,16 @@ async fn drive(
         // server that connects mid-run is picked up.
         let mut specs = if root.is_some() { tools::specs() } else { vec![] };
         specs.extend(mcp.specs());
+        let mut history = session.messages.clone();
+        if let Some(n) = nudge.take() {
+            history.push(Message::user_text(n));
+        }
+        let wired = wire_messages(&history);
         let req = TurnRequest {
             provider: &args.provider,
             model: &args.model,
             system: &system,
-            messages: &wire_messages(&session.messages),
+            messages: &wired,
             tools: &specs,
             api_key: crate::keys::get(&args.provider),
             base_url,
@@ -432,6 +443,21 @@ async fn drive(
         session.usage.output_tokens += turn.usage.output_tokens;
         emit(app, AgentEvent::Usage { session_id: sid.clone(), turn: turn.usage.clone(), total: session.usage.clone() });
 
+        let has_calls = turn.content.iter().any(|b| matches!(b, Block::ToolUse { .. }));
+        if turn.stop == StopReason::BadToolCall && !has_calls {
+            if retries < 2 {
+                retries += 1;
+                nudge = Some(BAD_CALL);
+                if turn.content.iter().any(|b| matches!(b, Block::Text { .. })) {
+                    let assistant = Message { role: Role::Assistant, content: turn.content.clone() };
+                    session.messages.push(assistant.clone());
+                    emit(app, AgentEvent::Message { session_id: sid.clone(), message: assistant });
+                }
+                continue;
+            }
+            finish(&mut session, &checkpoint)?;
+            return Err(anyhow!("The model kept sending tool calls that couldn't be read. Try again, or pick a model with better tool support."));
+        }
         if turn.content.is_empty() {
             if turn.stop == StopReason::Refusal {
                 finish(&mut session, &checkpoint)?;
@@ -500,6 +526,12 @@ async fn drive(
                     }
                     Decision::Allow => {}
                 }
+            }
+            if is_mcp && input.get("__invalid").is_some() {
+                let block = Block::ToolResult { tool_use_id: id, content: "The tool input was not valid JSON (it may have been cut off). Please retry.".into(), is_error: true, meta: None };
+                emit(app, AgentEvent::ToolResult { session_id: sid.clone(), block: block.clone() });
+                results.push(block);
+                continue;
             }
             if is_mcp {
                 emit(app, AgentEvent::ToolRunning { session_id: sid.clone(), tool_use_id: id.clone() });

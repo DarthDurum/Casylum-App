@@ -50,29 +50,40 @@ fn supports_fallback(model: &str) -> bool {
 }
 
 fn to_wire(messages: &[Message]) -> Vec<Value> {
+    use super::safe_id;
     messages
         .iter()
-        .map(|m| {
+        .filter_map(|m| {
             let content: Vec<Value> = m
                 .content
                 .iter()
-                .map(|b| match b {
-                    Block::Text { text } => json!({"type": "text", "text": text}),
-                    Block::Thinking { thinking, signature } => {
-                        json!({"type": "thinking", "thinking": thinking, "signature": signature.clone().unwrap_or_default()})
+                .filter_map(|b| match b {
+                    Block::Text { text } if text.is_empty() => None,
+                    Block::Text { text } => Some(json!({"type": "text", "text": text})),
+                    // Reasoning from another provider (or a cut-off stream) has no
+                    // signature, and the API rejects the request if it's sent back.
+                    Block::Thinking { thinking, signature } => match signature.as_deref().filter(|s| !s.is_empty()) {
+                        Some(sig) => Some(json!({"type": "thinking", "thinking": thinking, "signature": sig})),
+                        None => None,
+                    },
+                    Block::RedactedThinking { data } => Some(json!({"type": "redacted_thinking", "data": data})),
+                    Block::ToolUse { id, name, input, .. } => {
+                        let input = if input.is_object() && input.get("__invalid").is_none() { input.clone() } else { json!({}) };
+                        Some(json!({"type": "tool_use", "id": safe_id(id), "name": name, "input": input}))
                     }
-                    Block::RedactedThinking { data } => json!({"type": "redacted_thinking", "data": data}),
-                    Block::ToolUse { id, name, input, .. } => json!({"type": "tool_use", "id": id, "name": name, "input": input}),
                     Block::ToolResult { tool_use_id, content, is_error, .. } => {
-                        json!({"type": "tool_result", "tool_use_id": tool_use_id, "content": content, "is_error": is_error})
+                        Some(json!({"type": "tool_result", "tool_use_id": safe_id(tool_use_id), "content": content, "is_error": is_error}))
                     }
                     Block::Image { media_type, data, .. } => {
-                        json!({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}})
+                        Some(json!({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}}))
                     }
-                    Block::File { name, text } => json!({"type": "text", "text": file_as_text(name, text)}),
+                    Block::File { name, text } => Some(json!({"type": "text", "text": file_as_text(name, text)})),
                 })
                 .collect();
-            json!({"role": if m.role == Role::User { "user" } else { "assistant" }, "content": content})
+            if content.is_empty() {
+                return None;
+            }
+            Some(json!({"role": if m.role == Role::User { "user" } else { "assistant" }, "content": content}))
         })
         .collect()
 }
@@ -226,11 +237,7 @@ pub async fn stream(
             Partial::Tool { id, name, json } => {
                 // With eager input streaming the API does not validate input,
                 // so a broken payload is surfaced to the tool layer as `__invalid`.
-                let input = if json.trim().is_empty() {
-                    json!({})
-                } else {
-                    serde_json::from_str(&json).unwrap_or_else(|_| json!({"__invalid": json}))
-                };
+                let input = super::parse_tool_input(&json);
                 Block::ToolUse { id, name, input, provider_meta: None }
             }
         })

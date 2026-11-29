@@ -26,19 +26,28 @@ fn to_wire(messages: &[Message]) -> Vec<Value> {
                     Block::Text { text } => Some(json!({"text": text})),
                     Block::Image { media_type, data, .. } => Some(json!({"inlineData": {"mimeType": media_type, "data": data}})),
                     Block::File { name, text } => Some(json!({"text": file_as_text(name, text)})),
-                    Block::ToolUse { name, input, provider_meta, .. } => {
-                        let mut p = json!({"functionCall": {"name": name, "args": input}});
+                    Block::ToolUse { id, name, input, provider_meta } => {
+                        let args = if input.is_object() && input.get("__invalid").is_none() { input.clone() } else { json!({}) };
+                        let mut p = json!({"functionCall": {"name": name, "args": args}});
+                        if !id.starts_with("call_") {
+                            p["functionCall"]["id"] = json!(id);
+                        }
                         if let Some(sig) = provider_meta.as_ref().and_then(|m| m.get("thoughtSignature")) {
                             p["thoughtSignature"] = sig.clone();
                         }
                         Some(p)
                     }
-                    Block::ToolResult { tool_use_id, content, is_error, .. } => Some(json!({
-                        "functionResponse": {
+                    Block::ToolResult { tool_use_id, content, is_error, .. } => {
+                        let mut r = json!({
                             "name": names.get(tool_use_id.as_str()).copied().unwrap_or("tool"),
                             "response": if *is_error { json!({"error": content}) } else { json!({"output": content}) }
+                        });
+                        // Echo the call's id when Gemini gave one (ours start with "call_").
+                        if !tool_use_id.starts_with("call_") {
+                            r["id"] = json!(tool_use_id);
                         }
-                    })),
+                        Some(json!({"functionResponse": r}))
+                    }
                     _ => None,
                 })
                 .collect();
@@ -104,6 +113,43 @@ pub fn clean_schema(v: &Value) -> Value {
     Value::Object(out)
 }
 
+/// Thinking depth. Mirrors `thinkingLevels` in src/lib/models.ts.
+/// 2.5 models take a token budget; Gemini 3 takes a level ("high" is its
+/// default, Flash also has "minimal" and "medium"). Gemma and older models
+/// don't think.
+fn apply_thinking(body: &mut Value, model: &str, level: &str) {
+    let m = model.to_ascii_lowercase();
+    if m.contains("gemma") || m.contains("2.0") || m.contains("1.5") {
+        body["generationConfig"].as_object_mut().map(|g| g.remove("thinkingConfig"));
+        return;
+    }
+    let cfg = &mut body["generationConfig"]["thinkingConfig"];
+    if m.contains("2.5") {
+        if matches!(level, "high" | "xhigh") {
+            return; // dynamic thinking
+        }
+        // 2.5 Pro can't switch thinking off; its minimum is 128.
+        let pro = m.contains("pro");
+        cfg["thinkingBudget"] = json!(match level {
+            "off" if pro => 128,
+            "off" => 0,
+            "low" => 1024,
+            "medium" => 8192,
+            _ if pro => 32768,
+            _ => 24576,
+        });
+    } else {
+        let flash = m.contains("flash");
+        cfg["thinkingLevel"] = json!(match level {
+            "off" if flash => "minimal",
+            "off" | "low" => "low",
+            "medium" if flash => "medium",
+            "medium" => "low",
+            _ => "high",
+        });
+    }
+}
+
 pub async fn stream(
     http: &reqwest::Client,
     key: &str,
@@ -123,23 +169,7 @@ pub async fn stream(
     if !decls.is_empty() {
         body["tools"] = json!([{"functionDeclarations": decls}]);
     }
-    // Thinking depth. "high" keeps Gemini's dynamic default (there's no extra-high step).
-    if !matches!(req.thinking, "high" | "xhigh") {
-        let cfg = &mut body["generationConfig"]["thinkingConfig"];
-        if req.model.contains("2.5") {
-            // 2.5 Pro can't switch thinking off; its minimum is 128.
-            let off = if req.model.contains("pro") { 128 } else { 0 };
-            let max = if req.model.contains("pro") { 32768 } else { 24576 };
-            cfg["thinkingBudget"] = json!(match req.thinking {
-                "off" => off,
-                "low" => 1024,
-                "medium" => 8192,
-                _ => max,
-            });
-        } else if !req.model.contains("2.0") && !req.model.contains("1.5") {
-            cfg["thinkingLevel"] = json!(if matches!(req.thinking, "off" | "low" | "medium") { "low" } else { "high" });
-        }
-    }
+    apply_thinking(&mut body, req.model, req.thinking);
     let url = format!(
         "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse",
         req.model
@@ -204,6 +234,8 @@ pub async fn stream(
     let stop = match finish.as_str() {
         _ if has_tools => StopReason::ToolUse,
         "MAX_TOKENS" => StopReason::MaxTokens,
+        // The model tried to call a tool and wrote something unreadable.
+        "MALFORMED_FUNCTION_CALL" | "UNEXPECTED_TOOL_CALL" | "TOO_MANY_TOOL_CALLS" => StopReason::BadToolCall,
         "SAFETY" | "PROHIBITED_CONTENT" => StopReason::Refusal,
         _ => StopReason::EndTurn,
     };
@@ -213,6 +245,23 @@ pub async fn stream(
 #[cfg(test)]
 mod schema_tests {
     use serde_json::json;
+
+    fn thinking(model: &str, level: &str) -> serde_json::Value {
+        let mut b = json!({"generationConfig": {"thinkingConfig": {"includeThoughts": true}}});
+        super::apply_thinking(&mut b, model, level);
+        b["generationConfig"]["thinkingConfig"].clone()
+    }
+
+    #[test]
+    fn thinking_matches_each_generation() {
+        assert_eq!(thinking("gemini-2.5-pro", "off")["thinkingBudget"], 128);
+        assert_eq!(thinking("gemini-2.5-flash", "off")["thinkingBudget"], 0);
+        assert!(thinking("gemini-2.5-flash", "high").get("thinkingBudget").is_none());
+        assert_eq!(thinking("gemini-3-pro-preview", "medium")["thinkingLevel"], "low");
+        assert_eq!(thinking("gemini-3-flash-preview", "off")["thinkingLevel"], "minimal");
+        assert_eq!(thinking("gemini-3-flash-preview", "medium")["thinkingLevel"], "medium");
+        assert!(thinking("gemma-3-27b-it", "high").is_null());
+    }
 
     #[test]
     fn cleans_mcp_schema_for_gemini() {
