@@ -112,8 +112,8 @@ export const THINKING_LABELS: Record<ThinkingLevel, { label: string; hint: strin
 
 const ALL_LEVELS: ThinkingLevel[] = ["off", "low", "medium", "high", "xhigh", "max"];
 
-/** "openai/gpt-5.2:free" -> "gpt-5.2" */
-const bareModel = (model: string) => (model.toLowerCase().split("/").pop() ?? "").split(":")[0];
+/** "openai/gpt-5.2:free" -> "gpt-5.2". Also drops a gateway's vendor prefix ("openai.gpt-5", "azure-o4-mini"). */
+const bareModel = (model: string) => ((model.toLowerCase().split("/").pop() ?? "").split(":")[0]).replace(/^(openai|azure)[.-]/, "");
 
 /** GPT-5 minor version: "gpt-5" -> 0, "gpt-5.2-codex" -> 2, anything else -> null. */
 function gpt5Minor(m: string): number | null {
@@ -149,14 +149,17 @@ export function thinkingLevels(provider: string, model: string): ThinkingLevel[]
     // Gemini 3: Pro has low/high, Flash adds minimal and medium.
     return m.includes("flash") ? ["off", "low", "medium", "high"] : ["low", "high"];
   }
-  if (provider === "openai") {
-    if (!openaiReasoning(bare)) return null;
+  // GPT-5 and o-series models take the same efforts wherever they're hosted:
+  // OpenAI, OpenRouter, Abacus, Azure or a custom gateway.
+  if (openaiReasoning(bare)) {
     const levels: ThinkingLevel[] = /^o\d/.test(bare) || bare.includes("codex") ? ["low", "medium", "high"] : ["off", "low", "medium", "high"];
     return openaiXhigh(bare) ? [...levels, "xhigh"] : levels;
   }
+  if (provider === "openai") return null;
   if (provider === "openrouter") {
     if (!REASONING_FAMILY.test(bare)) return null;
-    return openaiXhigh(bare) ? ["off", "low", "medium", "high", "xhigh"] : ["off", "low", "medium", "high"];
+    // OpenRouter turns an effort into a thinking budget for Claude, with room for extra high.
+    return bare.startsWith("claude") ? ["off", "low", "medium", "high", "xhigh"] : ["off", "low", "medium", "high"];
   }
   // OpenAI-compatible hosts, local servers and custom endpoints.
   if (bare.startsWith("gpt-oss")) return ["low", "medium", "high"];
