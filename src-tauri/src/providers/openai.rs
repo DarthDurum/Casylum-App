@@ -1,13 +1,33 @@
 //! OpenAI Chat Completions adapter. Also used for OpenRouter, Groq, Mistral,
 //! DeepSeek and every other OpenAI-compatible provider or local server.
 
-use super::{check, Sse, TurnRequest};
+use super::{check, error_message, Sse, TurnRequest};
 use crate::types::*;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-fn to_wire(system: &str, messages: &[Message]) -> Vec<Value> {
+/// Mistral only takes tool call ids of exactly nine letters and digits, so ids
+/// from another provider (or its own, after a model switch) are mapped to one.
+fn wire_id(provider: &str, id: &str) -> String {
+    if provider != "mistral" || (id.len() == 9 && id.chars().all(|c| c.is_ascii_alphanumeric())) {
+        return id.to_string();
+    }
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut h);
+    let mut n = h.finish();
+    const A: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    (0..9).map(|_| { let c = A[(n % 62) as usize] as char; n /= 62; c }).collect()
+}
+
+/// Providers whose thinking models want their reasoning sent back with the
+/// tool calls it led to (DeepSeek and Kimi reject the request without it).
+fn returns_reasoning(provider: &str) -> bool {
+    matches!(provider, "deepseek" | "moonshot")
+}
+
+fn to_wire(system: &str, messages: &[Message], provider: &str) -> Vec<Value> {
     let mut out = vec![json!({"role": "system", "content": system})];
     for m in messages {
         match m.role {
@@ -24,7 +44,7 @@ fn to_wire(system: &str, messages: &[Message]) -> Vec<Value> {
                 for b in &m.content {
                     match b {
                         Block::ToolResult { tool_use_id, content, .. } => {
-                            out.push(json!({"role": "tool", "tool_call_id": tool_use_id, "content": content}));
+                            out.push(json!({"role": "tool", "tool_call_id": wire_id(provider, tool_use_id), "content": content}));
                         }
                         Block::Text { text: t } => push_text(t, &mut text),
                         Block::File { name, text: t } => push_text(&file_as_text(name, t), &mut text),
@@ -49,20 +69,30 @@ fn to_wire(system: &str, messages: &[Message]) -> Vec<Value> {
             }
             Role::Assistant => {
                 let mut text = String::new();
+                let mut reasoning = String::new();
                 let mut calls = vec![];
                 for b in &m.content {
                     match b {
                         Block::Text { text: t } => text.push_str(t),
+                        Block::Thinking { thinking, .. } => reasoning.push_str(thinking),
                         Block::ToolUse { id, name, input, .. } => calls.push(json!({
-                            "id": id,
+                            "id": wire_id(provider, id),
                             "type": "function",
                             "function": {"name": name, "arguments": input.to_string()}
                         })),
                         _ => {}
                     }
                 }
+                // A reply that was only reasoning has nothing to send, and most
+                // servers reject an assistant message with neither content nor calls.
+                if text.is_empty() && calls.is_empty() {
+                    continue;
+                }
                 let mut msg = json!({"role": "assistant", "content": if text.is_empty() { Value::Null } else { json!(text) }});
                 if !calls.is_empty() {
+                    if returns_reasoning(provider) && !reasoning.is_empty() {
+                        msg["reasoning_content"] = json!(reasoning);
+                    }
                     msg["tool_calls"] = json!(calls);
                 }
                 out.push(msg);
@@ -70,6 +100,31 @@ fn to_wire(system: &str, messages: &[Message]) -> Vec<Value> {
         }
     }
     out
+}
+
+/// Maps streamed tool-call chunks to calls. Most servers number calls with
+/// `index`; some leave it out, or number every call 0 and tell them apart
+/// only by id, which would otherwise glue two calls' arguments together.
+#[derive(Default)]
+struct Slots {
+    remap: std::collections::HashMap<u64, u64>,
+    last: Option<u64>,
+}
+
+impl Slots {
+    fn slot(&mut self, index: Option<u64>, id: Option<&str>, calls: &BTreeMap<u64, CallAcc>) -> u64 {
+        let base = match index {
+            Some(i) => self.remap.get(&i).copied().unwrap_or(i),
+            None => self.last.unwrap_or(0),
+        };
+        let taken = id.is_some_and(|id| calls.get(&base).is_some_and(|a| !a.id.is_empty() && a.id != id));
+        let slot = if taken { calls.keys().max().map_or(0, |k| k + 1) } else { base };
+        if let Some(i) = index {
+            self.remap.insert(i, slot);
+        }
+        self.last = Some(slot);
+        slot
+    }
 }
 
 #[derive(Default)]
@@ -94,7 +149,7 @@ pub async fn stream(
         .collect();
     let mut body = json!({
         "model": req.model,
-        "messages": to_wire(req.system, req.messages),
+        "messages": to_wire(req.system, req.messages, req.provider),
         "stream": true,
     });
     // Mistral and Cohere reject fields they don't know; they send usage anyway.
@@ -107,22 +162,7 @@ pub async fn stream(
     if is_openai {
         body["max_completion_tokens"] = json!(32000);
     }
-    // Reasoning depth. "high" leaves each API's default alone.
-    if req.thinking != "high" {
-        let m = req.model.rsplit('/').next().unwrap_or(req.model);
-        let reasoning_model = m.starts_with("gpt-5") || (m.starts_with('o') && m[1..].starts_with(|c: char| c.is_ascii_digit()));
-        let effort = match req.thinking {
-            "off" if m.starts_with("gpt-5") => "minimal",
-            "off" | "low" => "low",
-            "medium" => "medium",
-            _ => "high",
-        };
-        if is_openai && reasoning_model {
-            body["reasoning_effort"] = json!(effort);
-        } else if base.contains("openrouter.ai") {
-            body["reasoning"] = if req.thinking == "off" { json!({"enabled": false}) } else { json!({"effort": effort}) };
-        }
-    }
+    apply_reasoning(&mut body, req.provider, base, is_openai, req.model, req.thinking);
 
     let mut b = http.post(format!("{base}/chat/completions")).json(&body);
     if let Some(k) = key.filter(|k| !k.is_empty()) {
@@ -131,12 +171,23 @@ pub async fn stream(
     if base.contains("openrouter.ai") {
         b = b.header("X-Title", "Casylum");
     }
-    let resp = check(b.send().await?, req.provider).await?;
+    let resp = b.send().await?;
+    if resp.status().as_u16() == 400 {
+        // Groq (and servers copying it) answer 400 when the model wrote a tool
+        // call it couldn't parse. That's the model's mistake, so let it retry.
+        let body = resp.text().await.unwrap_or_default();
+        if body.contains("tool_use_failed") || body.contains("Failed to call a function") || body.contains("failed_generation") {
+            return Ok(Turn { content: vec![], stop: StopReason::BadToolCall, usage: Usage::default() });
+        }
+        return Err(anyhow!("{} returned 400 Bad Request: {}", req.provider, error_message(&body)));
+    }
+    let resp = check(resp, req.provider).await?;
     let mut sse = Sse::new(resp);
 
     let mut text = String::new();
     let mut reasoning = String::new();
     let mut calls: BTreeMap<u64, CallAcc> = BTreeMap::new();
+    let mut slots = Slots::default();
     let mut usage = Usage::default();
     let mut finish = String::new();
 
@@ -168,19 +219,27 @@ pub async fn stream(
         }
         if let Some(arr) = d["tool_calls"].as_array() {
             for tc in arr {
-                let idx = tc["index"].as_u64().unwrap_or(0);
-                let acc = calls.entry(idx).or_default();
-                if let Some(id) = tc["id"].as_str() {
+                let id = tc["id"].as_str().filter(|s| !s.is_empty());
+                let slot = slots.slot(tc["index"].as_u64(), id, &calls);
+                let acc = calls.entry(slot).or_default();
+                if let Some(id) = id {
                     acc.id = id.to_string();
                 }
-                if let Some(n) = tc["function"]["name"].as_str() {
+                if let Some(n) = tc["function"]["name"].as_str().filter(|n| !n.is_empty()) {
                     if acc.name.is_empty() {
                         on_delta(StreamDelta::ToolStarted { name: n.to_string() });
+                        acc.name = n.to_string();
+                    } else if acc.name != n {
+                        // Split across chunks. Some servers instead resend the
+                        // whole name with every chunk, which is skipped above.
+                        acc.name.push_str(n);
                     }
-                    acc.name.push_str(n);
                 }
-                if let Some(a) = tc["function"]["arguments"].as_str() {
-                    acc.args.push_str(a);
+                match &tc["function"]["arguments"] {
+                    Value::String(a) => acc.args.push_str(a),
+                    Value::Null => {}
+                    // A few servers send the arguments as an object.
+                    other => acc.args = other.to_string(),
                 }
             }
         }
@@ -189,6 +248,14 @@ pub async fn stream(
         }
     }
 
+    // No structured calls, but the model may have written them into the text.
+    let mut text_calls = vec![];
+    if calls.is_empty() {
+        if let Some((rest, found)) = super::calls_in_text(&text, req.tools) {
+            text = rest;
+            text_calls = found;
+        }
+    }
     let mut content = vec![];
     if !reasoning.is_empty() {
         content.push(Block::Thinking { thinking: reasoning, signature: None });
@@ -197,20 +264,208 @@ pub async fn stream(
         content.push(Block::Text { text });
     }
     for (_, c) in calls {
-        let input = if c.args.trim().is_empty() {
-            json!({})
-        } else {
-            serde_json::from_str(&c.args).unwrap_or_else(|_| json!({"__invalid": c.args}))
-        };
+        if c.name.is_empty() {
+            continue;
+        }
         let id = if c.id.is_empty() { format!("call_{}", uuid::Uuid::new_v4().simple()) } else { c.id };
-        content.push(Block::ToolUse { id, name: c.name, input, provider_meta: None });
+        content.push(Block::ToolUse { id, name: c.name, input: super::parse_tool_input(&c.args), provider_meta: None });
+    }
+    for (name, input) in text_calls {
+        on_delta(StreamDelta::ToolStarted { name: name.clone() });
+        content.push(Block::ToolUse { id: format!("call_{}", uuid::Uuid::new_v4().simple()), name, input, provider_meta: None });
     }
     let has_tools = content.iter().any(|b| matches!(b, Block::ToolUse { .. }));
     let stop = match finish.as_str() {
         _ if has_tools => StopReason::ToolUse,
         "length" => StopReason::MaxTokens,
         "content_filter" => StopReason::Refusal,
+        // Said it was calling a tool but sent none we could read.
+        "tool_calls" | "function_call" => StopReason::BadToolCall,
         _ => StopReason::EndTurn,
     };
     Ok(Turn { content, stop, usage })
+}
+
+/// The bare model name: "openai/gpt-5.2:free" -> "gpt-5.2".
+fn bare(model: &str) -> String {
+    let m = model.rsplit('/').next().unwrap_or(model);
+    m.split(':').next().unwrap_or(m).to_ascii_lowercase()
+}
+
+/// GPT-5 minor version: "gpt-5" -> Some(0), "gpt-5.2-codex" -> Some(2).
+fn gpt5_minor(m: &str) -> Option<u32> {
+    let rest = m.strip_prefix("gpt-5")?;
+    match rest.strip_prefix('.') {
+        Some(v) => v.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok(),
+        None if rest.is_empty() || rest.starts_with('-') => Some(0),
+        None => None,
+    }
+}
+
+/// OpenAI reasoning models: the GPT-5 family (not the chat-only or pro
+/// variants) and the o-series.
+pub fn openai_reasoning(m: &str) -> bool {
+    let o_series = m.starts_with('o') && m[1..].starts_with(|c: char| c.is_ascii_digit());
+    o_series || (gpt5_minor(m).is_some() && !m.contains("-chat") && !m.contains("-pro"))
+}
+
+/// GPT-5.2 and later, and Codex Max, have an extra-high step.
+fn openai_xhigh(m: &str) -> bool {
+    gpt5_minor(m).is_some_and(|v| v >= 2) || m.contains("codex-max")
+}
+
+/// Set reasoning depth in the way each API understands. Mirrors
+/// `thinkingLevels` in src/lib/models.ts, which decides what the picker shows.
+fn apply_reasoning(body: &mut Value, provider: &str, base: &str, is_openai: bool, model: &str, level: &str) {
+    let m = bare(model);
+    let clamp3 = |l: &str| match l {
+        "off" | "low" => "low",
+        "medium" => "medium",
+        _ => "high",
+    };
+    if is_openai {
+        if !openai_reasoning(&m) {
+            return;
+        }
+        let o_series = gpt5_minor(&m).is_none();
+        let effort = match level {
+            "off" if o_series || m.contains("codex") => "low",
+            // GPT-5 itself goes down to "minimal"; 5.1 and later can switch off.
+            "off" if gpt5_minor(&m) == Some(0) => "minimal",
+            "off" => "none",
+            "xhigh" | "max" if openai_xhigh(&m) => "xhigh",
+            l => clamp3(l),
+        };
+        // Always sent: GPT-5.1 and later default to no reasoning at all.
+        body["reasoning_effort"] = json!(effort);
+    } else if base.contains("openrouter.ai") || provider == "openrouter" {
+        body["reasoning"] = match level {
+            "off" => json!({"enabled": false}),
+            "xhigh" | "max" if openai_xhigh(&m) => json!({"effort": "xhigh"}),
+            l => json!({"effort": clamp3(l)}),
+        };
+    } else if m.starts_with("gpt-oss") {
+        // Groq, Cerebras, Together, Fireworks, Ollama, LM Studio…
+        body["reasoning_effort"] = json!(clamp3(level));
+    } else if provider == "xai" && m.starts_with("grok-3-mini") {
+        body["reasoning_effort"] = json!(if matches!(level, "off" | "low" | "medium") { "low" } else { "high" });
+    } else if provider == "groq" && m.starts_with("qwen3") {
+        // Only on/off: levels below "high" round down to off, as the picker shows.
+        body["reasoning_effort"] = json!(if matches!(level, "high" | "xhigh" | "max") { "default" } else { "none" });
+    } else if provider == "zai" && m.starts_with("glm-") {
+        body["thinking"] = json!({"type": if matches!(level, "high" | "xhigh" | "max") { "enabled" } else { "disabled" }});
+    } else if provider == "qwen" && qwen_hybrid(&m) {
+        body["enable_thinking"] = json!(level != "off");
+        match level {
+            "low" => body["thinking_budget"] = json!(1024),
+            "medium" => body["thinking_budget"] = json!(8192),
+            _ => {}
+        }
+    }
+}
+
+/// Alibaba models that switch thinking on and off with `enable_thinking`.
+fn qwen_hybrid(m: &str) -> bool {
+    let fixed = ["coder", "instruct", "thinking", "-vl", "-mt", "max"];
+    (m.starts_with("qwen3") || m.starts_with("qwen-plus") || m.starts_with("qwen-flash") || m.starts_with("qwen-turbo"))
+        && !fixed.iter().any(|f| m.contains(f))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(name: &str) -> ToolSpec {
+        ToolSpec { name: name.into(), description: String::new(), schema: json!({"type": "object"}) }
+    }
+
+    fn effort(provider: &str, model: &str, level: &str) -> Value {
+        let mut b = json!({});
+        apply_reasoning(&mut b, provider, "https://x", provider == "openai", model, level);
+        b
+    }
+
+    #[test]
+    fn openai_reasoning_levels() {
+        assert_eq!(effort("openai", "gpt-5", "off")["reasoning_effort"], "minimal");
+        assert_eq!(effort("openai", "gpt-5.1", "off")["reasoning_effort"], "none");
+        assert_eq!(effort("openai", "gpt-5.1", "high")["reasoning_effort"], "high");
+        assert_eq!(effort("openai", "gpt-5.1", "max")["reasoning_effort"], "high");
+        assert_eq!(effort("openai", "gpt-5.2", "xhigh")["reasoning_effort"], "xhigh");
+        assert_eq!(effort("openai", "o4-mini", "off")["reasoning_effort"], "low");
+        assert!(effort("openai", "gpt-4.1", "low").get("reasoning_effort").is_none());
+        assert!(effort("openai", "gpt-5-chat-latest", "low").get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn compatible_reasoning_levels() {
+        assert_eq!(effort("groq", "openai/gpt-oss-120b", "max")["reasoning_effort"], "high");
+        assert_eq!(effort("groq", "qwen/qwen3-32b", "off")["reasoning_effort"], "none");
+        assert_eq!(effort("xai", "grok-3-mini", "medium")["reasoning_effort"], "low");
+        assert_eq!(effort("zai", "glm-4.6", "off")["thinking"]["type"], "disabled");
+        assert_eq!(effort("qwen", "qwen-plus", "low")["thinking_budget"], 1024);
+        assert!(effort("qwen", "qwen3-coder-plus", "low").get("enable_thinking").is_none());
+        assert_eq!(effort("openrouter", "openai/gpt-5.2", "max")["reasoning"]["effort"], "xhigh");
+        assert_eq!(effort("openrouter", "anthropic/claude-sonnet-5-5", "off")["reasoning"]["enabled"], false);
+        assert!(effort("mistral", "mistral-large-latest", "low").as_object().unwrap().is_empty());
+    }
+
+    #[test]
+    fn mistral_ids_are_nine_alphanumerics() {
+        let id = wire_id("mistral", "toolu_01ABC");
+        assert!(id.len() == 9 && id.chars().all(|c| c.is_ascii_alphanumeric()));
+        assert_eq!(id, wire_id("mistral", "toolu_01ABC"));
+        assert_eq!(wire_id("mistral", "abcDEF123"), "abcDEF123");
+        assert_eq!(wire_id("groq", "toolu_01ABC"), "toolu_01ABC");
+    }
+
+    #[test]
+    fn slots_split_calls_that_share_an_index() {
+        let mut calls: BTreeMap<u64, CallAcc> = BTreeMap::new();
+        let mut s = Slots::default();
+        let a = s.slot(Some(0), Some("a"), &calls);
+        calls.entry(a).or_default().id = "a".into();
+        let a2 = s.slot(Some(0), None, &calls);
+        let b = s.slot(Some(0), Some("b"), &calls);
+        calls.entry(b).or_default().id = "b".into();
+        let b2 = s.slot(Some(0), None, &calls);
+        assert_eq!((a, a2, b, b2), (0, 0, 1, 1));
+    }
+
+    #[test]
+    fn reads_tool_calls_written_as_text() {
+        let tools = [spec("read_file"), spec("list_dir")];
+        let (rest, calls) = crate::providers::calls_in_text(
+            "Looking.\n<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"a.rs\"}}\n</tool_call>",
+            &tools,
+        )
+        .unwrap();
+        assert_eq!(rest, "Looking.");
+        assert_eq!(calls[0].0, "read_file");
+        assert_eq!(calls[0].1["path"], "a.rs");
+
+        let (_, calls) = crate::providers::calls_in_text(
+            "<tool_call>\n<function=list_dir>\n<parameter=path>\nsrc\n</parameter>\n<parameter=depth>\n2\n</parameter>\n</function>\n</tool_call>",
+            &tools,
+        )
+        .unwrap();
+        assert_eq!(calls[0].0, "list_dir");
+        assert_eq!(calls[0].1, json!({"path": "src", "depth": 2}));
+
+        let (_, calls) = crate::providers::calls_in_text("[TOOL_CALLS][{\"name\": \"list_dir\", \"arguments\": {}}]", &tools).unwrap();
+        assert_eq!(calls[0].0, "list_dir");
+        assert!(crate::providers::calls_in_text("<tool_call>{\"name\": \"rm_rf\"}</tool_call>", &tools).is_none());
+        assert!(crate::providers::calls_in_text("plain text", &tools).is_none());
+    }
+
+    #[test]
+    fn tool_input_is_read_leniently() {
+        use crate::providers::parse_tool_input as p;
+        assert_eq!(p(""), json!({}));
+        assert_eq!(p("{\"a\":1}"), json!({"a": 1}));
+        assert_eq!(p("\"{\\\"a\\\":1}\""), json!({"a": 1}));
+        assert_eq!(p("```json\n{\"a\":1}\n```"), json!({"a": 1}));
+        assert_eq!(p("{\"a\":1}{\"a\":1}"), json!({"a": 1}));
+        assert!(p("{\"a\":").get("__invalid").is_some());
+    }
 }

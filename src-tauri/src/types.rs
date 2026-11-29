@@ -75,7 +75,6 @@ pub struct Message {
 }
 
 impl Message {
-    #[cfg(test)]
     pub fn user_text(text: impl Into<String>) -> Self {
         Self { role: Role::User, content: vec![Block::Text { text: text.into() }] }
     }
@@ -95,6 +94,10 @@ pub enum StopReason {
     ToolUse,
     MaxTokens,
     Refusal,
+    /// The model tried to call a tool but the call could not be read
+    /// (Gemini MALFORMED_FUNCTION_CALL, Groq tool_use_failed, …). The agent
+    /// asks it to try again.
+    BadToolCall,
     Other,
 }
 
