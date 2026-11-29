@@ -1,3 +1,5 @@
+import type { ThinkingLevel } from "./api";
+
 // Model names for people: "gemini-4-argon" -> "Gemini 4 Argon",
 // "claude-opus-5-5" -> "Claude Opus 5.5", "gpt-5-mini" -> "GPT-5 Mini".
 // Providers that return a display name (Anthropic, Gemini, OpenRouter) use
@@ -85,9 +87,57 @@ export function prettifyModelId(id: string): string {
   return out;
 }
 
+/** "Anthropic: Claude Fable 5.2" -> "Fable 5.2": the provider is shown elsewhere, so the maker's name is noise. */
+export function shortName(name: string): string {
+  const out = name
+    .replace(/^[^:()]{1,40}:\s+/, "")
+    .replace(/^Claude\s+(?=\S)/i, "");
+  return out || name;
+}
+
 export function modelLabel(id: string, models?: ModelInfo[]): string {
   const m = models?.find((x) => x.id === id);
-  return m?.name || prettifyModelId(id);
+  return shortName(m?.name || prettifyModelId(id));
+}
+
+
+export const THINKING_LABELS: Record<ThinkingLevel, { label: string; hint: string }> = {
+  off: { label: "Off", hint: "Answer straight away" },
+  low: { label: "Low", hint: "Quick, light reasoning" },
+  medium: { label: "Medium", hint: "Balanced" },
+  high: { label: "High", hint: "Thinks things through (default)" },
+  xhigh: { label: "Extra high", hint: "Best for long coding tasks" },
+  max: { label: "Max", hint: "Slowest, most thorough" },
+};
+
+/**
+ * The thinking levels a model can use, or null when the setting does nothing
+ * for it. Mirrors the provider adapters in src-tauri/src/providers.
+ */
+export function thinkingLevels(provider: string, model: string): ThinkingLevel[] | null {
+  const m = model.toLowerCase();
+  if (provider === "anthropic") {
+    if (/claude-3-(?!7)|claude-2|claude-instant/.test(m)) return null;
+    // Opus 4.6 and Sonnet 4.6 have no extra-high step.
+    const all: ThinkingLevel[] = ["off", "low", "medium", "high", "xhigh", "max"];
+    return m.includes("-4-6") ? all.filter((l) => l !== "xhigh") : all;
+  }
+  if (provider === "gemini") {
+    if (m.includes("2.0") || m.includes("1.5")) return null;
+    return m.includes("2.5") ? ["off", "low", "medium", "high", "max"] : ["low", "high"];
+  }
+  const bare = m.split("/").pop() ?? m;
+  if (provider === "openai") return bare.startsWith("gpt-5") || /^o\d/.test(bare) ? ["off", "low", "medium", "high"] : null;
+  if (provider === "openrouter") return ["off", "low", "medium", "high"];
+  return null;
+}
+
+/** The level actually used: the saved one, or the nearest the model supports below it. */
+export function effectiveThinking(level: ThinkingLevel, levels: ThinkingLevel[]): ThinkingLevel {
+  if (levels.includes(level)) return level;
+  const order: ThinkingLevel[] = ["off", "low", "medium", "high", "xhigh", "max"];
+  for (let i = order.indexOf(level); i >= 0; i--) if (levels.includes(order[i])) return order[i];
+  return levels[0];
 }
 
 /** The part of a model id people type: "cognitivecomputations/dolphin:free" -> "dolphin". */

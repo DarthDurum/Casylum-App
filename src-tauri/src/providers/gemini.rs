@@ -123,6 +123,23 @@ pub async fn stream(
     if !decls.is_empty() {
         body["tools"] = json!([{"functionDeclarations": decls}]);
     }
+    // Thinking depth. "high" keeps Gemini's dynamic default (there's no extra-high step).
+    if !matches!(req.thinking, "high" | "xhigh") {
+        let cfg = &mut body["generationConfig"]["thinkingConfig"];
+        if req.model.contains("2.5") {
+            // 2.5 Pro can't switch thinking off; its minimum is 128.
+            let off = if req.model.contains("pro") { 128 } else { 0 };
+            let max = if req.model.contains("pro") { 32768 } else { 24576 };
+            cfg["thinkingBudget"] = json!(match req.thinking {
+                "off" => off,
+                "low" => 1024,
+                "medium" => 8192,
+                _ => max,
+            });
+        } else if !req.model.contains("2.0") && !req.model.contains("1.5") {
+            cfg["thinkingLevel"] = json!(if matches!(req.thinking, "off" | "low" | "medium") { "low" } else { "high" });
+        }
+    }
     let url = format!(
         "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse",
         req.model

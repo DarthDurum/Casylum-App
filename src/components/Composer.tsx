@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { ArrowUp, Check, ChevronDown, Paperclip, RefreshCw, Shield, ShieldCheck, ShieldOff, Square } from "lucide-react";
+import { ArrowUp, Brain, Check, ChevronDown, Paperclip, RefreshCw, Shield, ShieldCheck, ShieldOff, Square } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { Attachment, PermissionMode } from "../lib/api";
 import { AttachmentRow, readPastedImages, readPaths } from "./Attachments";
-import { modelLabel, resolveTypedModel, type ModelInfo } from "../lib/models";
+import { THINKING_LABELS, effectiveThinking, modelLabel, resolveTypedModel, thinkingLevels, type ModelInfo } from "../lib/models";
 import { useChat, useStore } from "../store";
 
 const MODES: Record<PermissionMode, { label: string; hint: string; icon: any }> = {
@@ -26,7 +26,7 @@ export function Composer() {
   const [text, setText] = useState("");
   const [atts, setAtts] = useState<Attachment[]>([]);
   const [dropping, setDropping] = useState(false);
-  const [menu, setMenu] = useState<null | "model" | "mode">(null);
+  const [menu, setMenu] = useState<null | "model" | "mode" | "thinking">(null);
   const ta = useRef<HTMLTextAreaElement>(null);
 
   const add = (more: Attachment[]) => {
@@ -92,6 +92,8 @@ export function Composer() {
   };
 
   if (!settings) return null;
+  const levels = thinkingLevels(settings.provider, settings.model);
+  const thinking = levels ? effectiveThinking(settings.thinking ?? "high", levels) : "high";
   const mode = MODES[settings.permission_mode];
   const ModeIcon = mode.icon;
 
@@ -157,10 +159,49 @@ export function Composer() {
             </div>
           </div>
           <div className="composer-end">
+            {levels && (
+              <div className="menu-anchor" onClick={(e) => e.stopPropagation()}>
+                <button
+                  className={`pill thinking-pill level-${thinking}`}
+                  onClick={() => setMenu(menu === "thinking" ? null : "thinking")}
+                  title={`Thinking: ${THINKING_LABELS[thinking].label}`}
+                  aria-label={`Thinking: ${THINKING_LABELS[thinking].label}`}
+                >
+                  <Brain size={14} />
+                  <span className="pill-label">{THINKING_LABELS[thinking].label}</span>
+                </button>
+                {menu === "thinking" && (
+                  <div className="menu up end thinking-menu">
+                    <div className="menu-label">Thinking</div>
+                    {levels.map((l) => (
+                      <button
+                        key={l}
+                        className="menu-item"
+                        onClick={() => {
+                          void update({ thinking: l });
+                          setMenu(null);
+                        }}
+                      >
+                        <span className={`thinking-bars level-${l}`} aria-hidden="true">
+                          <i />
+                          <i />
+                          <i />
+                          <i />
+                        </span>
+                        <span className="mi-main">
+                          {THINKING_LABELS[l].label}
+                          <small>{THINKING_LABELS[l].hint}</small>
+                        </span>
+                        {thinking === l && <Check size={14} />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="menu-anchor" onClick={(e) => e.stopPropagation()}>
               <button className="pill" onClick={() => setMenu(menu === "model" ? null : "model")} title={`Choose model (${providerName ?? settings.provider}: ${settings.model})`}>
                 {modelLabel(settings.model, providerModels)}
-                {providerName && <span className="pill-sub">{providerName}</span>}
                 <ChevronDown size={12} />
               </button>
               {menu === "model" && <ModelMenu close={() => setMenu(null)} />}

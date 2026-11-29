@@ -65,6 +65,7 @@ let settings: Settings = {
   permission_mode: "ask",
   theme: (new URLSearchParams(location.search).get("theme") as any) ?? "dark",
   palette: new URLSearchParams(location.search).get("palette") ?? "casylum",
+  thinking: "high",
   ollama_base_url: "http://localhost:11434/v1",
   custom_base_url: "",
   lmstudio_base_url: "http://localhost:1234/v1",

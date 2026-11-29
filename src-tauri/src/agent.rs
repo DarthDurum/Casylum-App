@@ -404,6 +404,7 @@ async fn drive(
             tools: &specs,
             api_key: crate::keys::get(&args.provider),
             base_url,
+            thinking: &settings.thinking,
         };
         let app2 = app.clone();
         let sid2 = sid.clone();

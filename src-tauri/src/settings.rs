@@ -26,6 +26,9 @@ pub struct Settings {
     pub theme: String,
     /// Colour theme id; each has a dark and a light variant.
     pub palette: String,
+    /// How hard the model thinks: "off", "low", "medium", "high", "xhigh" or "max".
+    /// Each provider maps it to what its API takes.
+    pub thinking: String,
     pub ollama_base_url: String,
     pub custom_base_url: String,
     pub lmstudio_base_url: String,
@@ -44,6 +47,7 @@ impl Default for Settings {
             permission_mode: PermissionMode::Ask,
             theme: "dark".into(),
             palette: "casylum".into(),
+            thinking: "high".into(),
             ollama_base_url: "http://localhost:11434/v1".into(),
             custom_base_url: String::new(),
             lmstudio_base_url: "http://localhost:1234/v1".into(),
