@@ -332,17 +332,35 @@ kbd {
   border-left: 1px solid var(--line-2);
 }
 .brand-by i {
+  /* The LarpAI hex mark (vector, so it stays sharp at any scale). */
+  flex: none;
   display: block;
-  width: 72px;
-  max-width: 100%;
-  height: 11px;
+  width: 12px;
+  height: 12px;
+  margin-right: 5px;
   background: var(--muted);
-  -webkit-mask: url("./assets/larpai-labs.png") left center / contain no-repeat;
-  mask: url("./assets/larpai-labs.png") left center / contain no-repeat;
+  -webkit-mask: url("./assets/larpai-mark.svg") center / contain no-repeat;
+  mask: url("./assets/larpai-mark.svg") center / contain no-repeat;
   transition: background-color 0.15s;
+}
+.brand-by .by-text {
+  /* Real text instead of an image, so it's crisp on every screen. */
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--muted);
+  transition: color 0.15s;
+}
+.brand-by .by-text b {
+  font-weight: 650;
 }
 .brand:hover .brand-by i {
   background-color: var(--text-2);
+}
+.brand:hover .brand-by .by-text {
+  color: var(--text-2);
 }
 .brand.big {
   font-size: 26px;
@@ -354,8 +372,12 @@ kbd {
   padding-left: 14px;
 }
 .brand.big .brand-by i {
-  width: 116px;
+  width: 18px;
   height: 18px;
+  margin-right: 7px;
+}
+.brand.big .brand-by .by-text {
+  font-size: 17px;
 }
 .brand.big .brand-mark {
   width: 28px;
