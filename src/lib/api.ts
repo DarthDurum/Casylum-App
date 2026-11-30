@@ -76,6 +76,8 @@ export interface Provider {
   custom: boolean;
   has_key: boolean;
   key_hint: string | null;
+  /** Masked hints for every saved key, in the order they are tried. */
+  key_hints: string[];
 }
 
 export interface Usage {
@@ -169,14 +171,19 @@ export type AgentEvent =
   | { kind: "approval"; session_id: string; request_id: string; tool_use_id: string; name: string; input: any }
   | { kind: "usage"; session_id: string; turn: Usage; total: Usage }
   | { kind: "done"; session_id: string; run_id: string; files_changed: number; stopped: boolean }
-  | { kind: "error"; session_id: string; message: string };
+  | { kind: "error"; session_id: string; message: string }
+  | { kind: "notice"; session_id: string; message: string };
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   listProviders: () => invoke<Provider[]>("list_providers"),
   setApiKey: (provider: string, key: string) => invoke<void>("set_api_key", { provider, key }),
-  deleteApiKey: (provider: string) => invoke<void>("delete_api_key", { provider }),
+  /** Add a fallback key, tried after the ones already saved. */
+  addApiKey: (provider: string, key: string) => invoke<void>("add_api_key", { provider, key }),
+  /** Remove one key by its place in the list, or every key when `index` is left out. */
+  deleteApiKey: (provider: string, index?: number) => invoke<void>("delete_api_key", { provider, index: index ?? null }),
+  moveApiKey: (provider: string, from: number, to: number) => invoke<void>("move_api_key", { provider, from, to }),
   listModels: (provider: string, refresh = false) => invoke<ModelList>("list_models", { provider, refresh }),
 
   addRecentProject: (path: string) => invoke<Settings>("add_recent_project", { path }),

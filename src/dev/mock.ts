@@ -76,6 +76,8 @@ let settings: Settings = {
   custom_providers: [{ id: "custom-work-gateway-x1y2", name: "Work gateway", base_url: "https://llm.internal.example.com/v1", models: [] }],
 };
 
+const mockKeys = ["sk-…9f2c", "sk-…41ad", "sk-…c07e"];
+
 export function installMock() {
   localStorage.setItem("onboarded", new URLSearchParams(location.search).has("onboard") ? "0" : "1");
   mockWindows("main");
@@ -87,19 +89,31 @@ export function installMock() {
         case "save_settings":
           settings = args.settings;
           return;
+        case "add_api_key":
+          mockKeys.push(`${String(args.key).slice(0, 3)}…${String(args.key).slice(-4)}`);
+          return;
+        case "delete_api_key":
+          if (args.index == null) mockKeys.length = 0;
+          else mockKeys.splice(args.index, 1);
+          return;
+        case "move_api_key": {
+          const [k] = mockKeys.splice(args.from, 1);
+          mockKeys.splice(args.to, 0, k);
+          return;
+        }
         case "list_providers":
           return [
-            { id: "anthropic", name: "Anthropic", needs_key: true, models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"], key_url: "", base_url: "", url_setting: null, local: false, tools: true, has_key: !new URLSearchParams(location.search).has("onboard"), key_hint: "sk-…9f2c" },
-            { id: "openai", name: "OpenAI", needs_key: true, models: ["gpt-5", "gpt-5-mini"], key_url: "", base_url: "", url_setting: null, local: false, tools: true, has_key: true, key_hint: null },
-            { id: "gemini", name: "Google Gemini", needs_key: true, models: ["gemini-2.5-pro"], key_url: "", base_url: "", url_setting: null, local: false, tools: true, has_key: true, key_hint: null },
-            { id: "openrouter", name: "OpenRouter", needs_key: true, models: [], key_url: "", base_url: "", url_setting: null, local: false, tools: true, has_key: false, key_hint: null },
-            { id: "groq", name: "Groq", needs_key: true, models: ["openai/gpt-oss-120b"], key_url: "", base_url: "https://api.groq.com/openai/v1", url_setting: null, local: false, tools: true, has_key: true, key_hint: null },
-            { id: "perplexity", name: "Perplexity", needs_key: true, models: ["sonar-pro"], key_url: "", base_url: "https://api.perplexity.ai", url_setting: null, local: false, tools: false, has_key: false, key_hint: null },
-            { id: "ollama", name: "Ollama (local)", needs_key: false, models: ["qwen3-coder"], key_url: "", base_url: "http://localhost:11434/v1", url_setting: "ollama_base_url", local: true, tools: true, has_key: false, key_hint: null },
-            { id: "mistral", name: "Mistral", needs_key: true, models: ["mistral-large-latest"], key_url: "https://console.mistral.ai/api-keys", base_url: "https://api.mistral.ai/v1", url_setting: null, local: false, tools: true, has_key: false, key_hint: null },
-            { id: "deepseek", name: "DeepSeek", needs_key: true, models: ["deepseek-chat"], key_url: "https://platform.deepseek.com/api_keys", base_url: "https://api.deepseek.com/v1", url_setting: null, local: false, tools: true, has_key: false, key_hint: null },
-            { id: "custom", name: "Custom (OpenAI-compatible)", needs_key: false, models: [], key_url: "", base_url: "", url_setting: "custom_base_url", local: false, tools: true, has_key: false, key_hint: null },
-            ...settings.custom_providers.map((c) => ({ id: c.id, name: c.name, needs_key: false, models: c.models, key_url: "", base_url: c.base_url, url_setting: null, local: false, tools: true, custom: true, has_key: false, key_hint: null })),
+            { id: "anthropic", name: "Anthropic", needs_key: true, models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"], key_url: "", base_url: "", url_setting: null, local: false, tools: true, has_key: !new URLSearchParams(location.search).has("onboard"), key_hint: "sk-…9f2c", key_hints: new URLSearchParams(location.search).has("onboard") ? [] : mockKeys },
+            { id: "openai", name: "OpenAI", needs_key: true, models: ["gpt-5", "gpt-5-mini"], key_url: "", base_url: "", url_setting: null, local: false, tools: true, has_key: true, key_hint: null, key_hints: [] },
+            { id: "gemini", name: "Google Gemini", needs_key: true, models: ["gemini-2.5-pro"], key_url: "", base_url: "", url_setting: null, local: false, tools: true, has_key: true, key_hint: null, key_hints: [] },
+            { id: "openrouter", name: "OpenRouter", needs_key: true, models: [], key_url: "", base_url: "", url_setting: null, local: false, tools: true, has_key: false, key_hint: null, key_hints: [] },
+            { id: "groq", name: "Groq", needs_key: true, models: ["openai/gpt-oss-120b"], key_url: "", base_url: "https://api.groq.com/openai/v1", url_setting: null, local: false, tools: true, has_key: true, key_hint: null, key_hints: [] },
+            { id: "perplexity", name: "Perplexity", needs_key: true, models: ["sonar-pro"], key_url: "", base_url: "https://api.perplexity.ai", url_setting: null, local: false, tools: false, has_key: false, key_hint: null, key_hints: [] },
+            { id: "ollama", name: "Ollama (local)", needs_key: false, models: ["qwen3-coder"], key_url: "", base_url: "http://localhost:11434/v1", url_setting: "ollama_base_url", local: true, tools: true, has_key: false, key_hint: null, key_hints: [] },
+            { id: "mistral", name: "Mistral", needs_key: true, models: ["mistral-large-latest"], key_url: "https://console.mistral.ai/api-keys", base_url: "https://api.mistral.ai/v1", url_setting: null, local: false, tools: true, has_key: false, key_hint: null, key_hints: [] },
+            { id: "deepseek", name: "DeepSeek", needs_key: true, models: ["deepseek-chat"], key_url: "https://platform.deepseek.com/api_keys", base_url: "https://api.deepseek.com/v1", url_setting: null, local: false, tools: true, has_key: false, key_hint: null, key_hints: [] },
+            { id: "custom", name: "Custom (OpenAI-compatible)", needs_key: false, models: [], key_url: "", base_url: "", url_setting: "custom_base_url", local: false, tools: true, has_key: false, key_hint: null, key_hints: [] },
+            ...settings.custom_providers.map((c) => ({ id: c.id, name: c.name, needs_key: false, models: c.models, key_url: "", base_url: c.base_url, url_setting: null, local: false, tools: true, custom: true, has_key: false, key_hint: null, key_hints: [] })),
           ].map((p) => ({ custom: false, ...p }));
         case "list_models": {
           const lists: Record<string, Array<{ id: string; name?: string }>> = {
