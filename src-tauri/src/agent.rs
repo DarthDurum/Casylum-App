@@ -146,6 +146,8 @@ pub enum AgentEvent {
     Usage { session_id: String, turn: Usage, total: Usage },
     Done { session_id: String, run_id: String, files_changed: usize, stopped: bool },
     Error { session_id: String, message: String },
+    /// Something the user should know that isn't an error, like a switch to a fallback key.
+    Notice { session_id: String, message: String },
 }
 
 fn emit(app: &AppHandle, ev: AgentEvent) {
@@ -413,7 +415,7 @@ async fn drive(
             system: &system,
             messages: &wired,
             tools: &specs,
-            api_key: crate::keys::get(&args.provider),
+            api_key: None,
             base_url,
             thinking: &settings.thinking,
         };
@@ -427,8 +429,17 @@ async fn drive(
             };
             emit(&app2, ev);
         };
+        let provider_name = crate::providers::info_in(&args.provider, &settings).map(|p| p.name).unwrap_or_else(|| args.provider.clone());
+        let app3 = app.clone();
+        let sid3 = sid.clone();
+        let mut on_switch = move |sw: crate::providers::failover::Switch| {
+            let message = format!("{provider_name} key {} {}; trying key {} of {}.", sw.from, sw.why, sw.to, sw.total);
+            emit(&app3, AgentEvent::Notice { session_id: sid3.clone(), message });
+        };
+        let provider_id = args.provider.clone();
+        let keys = tokio::task::spawn_blocking(move || crate::keys::list(&provider_id)).await.unwrap_or_default();
         let turn = tokio::select! {
-            r = providers::stream_turn(http, req, &mut on_delta) => r,
+            r = providers::failover::stream_turn_with_keys(http, req, &keys, &mut on_delta, &mut on_switch) => r,
             _ = cancel.cancelled() => return finish(&mut session, &checkpoint),
         };
         let turn = match turn {

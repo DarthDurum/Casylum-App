@@ -45,7 +45,10 @@ struct ProviderStatus {
     #[serde(flatten)]
     info: providers::ProviderInfo,
     has_key: bool,
+    /// Hint for the first key.
     key_hint: Option<String>,
+    /// Hints for every key, in the order they are tried.
+    key_hints: Vec<String>,
 }
 
 #[tauri::command]
@@ -55,8 +58,8 @@ async fn list_providers() -> Vec<ProviderStatus> {
         providers::all(&settings::load())
             .into_iter()
             .map(|info| {
-                let hint = keys::hint(&info.id);
-                ProviderStatus { has_key: hint.is_some(), key_hint: hint, info }
+                let hints = keys::hints(&info.id);
+                ProviderStatus { has_key: !hints.is_empty(), key_hint: hints.first().cloned(), key_hints: hints, info }
             })
             .collect()
     })
@@ -64,23 +67,46 @@ async fn list_providers() -> Vec<ProviderStatus> {
     .unwrap_or_default()
 }
 
-#[tauri::command]
-async fn set_api_key(provider: String, key: String) -> Res<()> {
+/// Run a keychain change off the main thread and drop the cached model list.
+async fn change_keys(provider: String, f: impl FnOnce(&str) -> anyhow::Result<()> + Send + 'static) -> Res<()> {
     providers::models::invalidate(&provider);
-    tauri::async_runtime::spawn_blocking(move || keys::set(&provider, &key)).await.map_err(e)?.map_err(e)
+    tauri::async_runtime::spawn_blocking(move || f(&provider)).await.map_err(e)?.map_err(e)
 }
 
+/// Replace the first key (or add one when there is none).
 #[tauri::command]
-async fn delete_api_key(provider: String) -> Res<()> {
-    providers::models::invalidate(&provider);
-    tauri::async_runtime::spawn_blocking(move || keys::delete(&provider)).await.map_err(e)?.map_err(e)
+async fn set_api_key(provider: String, key: String) -> Res<()> {
+    change_keys(provider, move |p| keys::set(p, &key)).await
+}
+
+/// Add a fallback key at the end of the provider's list.
+#[tauri::command]
+async fn add_api_key(provider: String, key: String) -> Res<()> {
+    change_keys(provider, move |p| keys::add(p, &key)).await
+}
+
+/// Remove one key, or every key when `index` is missing.
+#[tauri::command]
+async fn delete_api_key(provider: String, index: Option<usize>) -> Res<()> {
+    change_keys(provider, move |p| match index {
+        Some(i) => keys::remove(p, i),
+        None => keys::delete(p),
+    })
+    .await
+}
+
+/// Move a key to another place in the order they are tried.
+#[tauri::command]
+async fn move_api_key(provider: String, from: usize, to: usize) -> Res<()> {
+    change_keys(provider, move |p| keys::reorder(p, from, to)).await
 }
 
 /// Models the user's key can use, fetched from the provider (cached).
 #[tauri::command]
 async fn list_models(st: State<'_, App>, provider: String, refresh: Option<bool>) -> Res<providers::models::ModelList> {
     let p = provider.clone();
-    let key = tauri::async_runtime::spawn_blocking(move || keys::get(&p)).await.map_err(e)?;
+    let all = tauri::async_runtime::spawn_blocking(move || keys::list(&p)).await.map_err(e)?;
+    let key = providers::failover::best_key(&provider, &all);
     let s = settings::load();
     let base = providers::base_url(&provider, &s);
     Ok(providers::models::list(&st.http, &provider, key, base, refresh.unwrap_or(false)).await)
@@ -507,7 +533,9 @@ pub fn run() {
             save_settings,
             list_providers,
             set_api_key,
+            add_api_key,
             delete_api_key,
+            move_api_key,
             list_models,
             add_recent_project,
             remove_recent_project,

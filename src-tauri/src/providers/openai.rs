@@ -197,7 +197,7 @@ pub async fn stream(
             resp = send(&body).await?;
             continue;
         }
-        return Err(anyhow!("{} returned {status}: {}", req.provider, error_message(&text)));
+        return Err(super::failover::ApiError { provider: req.provider.to_string(), status, message: error_message(&text) }.into());
     }
     let resp = check(resp, req.provider).await?;
     let mut sse = Sse::new(resp);

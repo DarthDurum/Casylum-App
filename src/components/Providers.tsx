@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import { ArrowLeft, Check, ChevronRight, ExternalLink, KeyRound, Link2, Lock, Pencil, Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Check, ChevronRight, ExternalLink, KeyRound, Link2, Lock, Pencil, Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { api, type CustomProvider, type Provider } from "../lib/api";
 import { modelLabel, type ModelInfo } from "../lib/models";
 import { customProviderId, forgetProvider, isModelEnabled, parseModelIds, setModelsEnabled } from "../lib/modelPrefs";
@@ -124,6 +124,7 @@ function ConnectedCard({ p, onEdit }: { p: Provider; onEdit: () => void }) {
   const [panel, setPanel] = useState<null | "models" | "key">(null);
   const all: ModelInfo[] = list?.models ?? p.models.map((id) => ({ id }));
   const enabled = all.filter((m) => isModelEnabled(settings, p.id, m.id)).length;
+  const keyCount = p.key_hints?.length ?? (p.has_key ? 1 : 0);
 
   const status = p.custom ? (
     <span className="mono pv-url" title={p.base_url}>
@@ -131,7 +132,7 @@ function ConnectedCard({ p, onEdit }: { p: Provider; onEdit: () => void }) {
     </span>
   ) : p.has_key ? (
     <>
-      <Check size={12} className="ok" /> Key saved <span className="mono">{p.key_hint}</span>
+      <Check size={12} className="ok" /> {keyCount > 1 ? `${keyCount} keys saved, ${keyCount - 1} as fallback` : "Key saved"} <span className="mono">{p.key_hint}</span>
     </>
   ) : p.local ? (
     <>
@@ -186,7 +187,7 @@ function ConnectedCard({ p, onEdit }: { p: Provider; onEdit: () => void }) {
             </button>
           )}
           {(p.has_key || p.custom) && (
-            <button className="icon-btn sm" title={p.custom ? "Remove provider" : "Remove key"} onClick={() => void remove()}>
+            <button className="icon-btn sm" title={p.custom ? "Remove provider" : keyCount > 1 ? "Remove all keys" : "Remove key"} onClick={() => void remove()}>
               <Trash2 size={13} />
             </button>
           )}
@@ -198,17 +199,17 @@ function ConnectedCard({ p, onEdit }: { p: Provider; onEdit: () => void }) {
           Models
           <span className="pv-count">{all.length ? `${enabled} of ${all.length} on` : "none yet"}</span>
         </button>
-        {!p.custom && (
-          <button className={panel === "key" ? "on" : ""} aria-expanded={panel === "key"} onClick={() => setPanel(panel === "key" ? null : "key")}>
-            <ChevronRight size={12} className={`step-chev ${panel === "key" ? "open" : ""}`} />
-            {p.url_setting ? "Connection" : p.has_key ? "Replace key" : "Add key"}
-          </button>
-        )}
+        <button className={panel === "key" ? "on" : ""} aria-expanded={panel === "key"} onClick={() => setPanel(panel === "key" ? null : "key")}>
+          <ChevronRight size={12} className={`step-chev ${panel === "key" ? "open" : ""}`} />
+          {p.url_setting ? "Connection" : "API keys"}
+          {keyCount > 0 && <span className="pv-count">{keyCount}</span>}
+        </button>
       </div>
       {panel === "models" && <ModelSwitches p={p} />}
       {panel === "key" && (
         <div className="pv-body">
-          <ConnectionForm p={p} onSaved={() => setPanel(null)} />
+          {p.url_setting || !p.has_key ? <ConnectionForm p={p} onSaved={() => setPanel(null)} /> : null}
+          {p.has_key && <KeyList p={p} />}
         </div>
       )}
     </div>
@@ -378,7 +379,7 @@ function ConnectionForm({ p, autoFocus, onSaved }: { p: Provider; autoFocus?: bo
         <input
           type="password"
           autoFocus={autoFocus && p.needs_key}
-          placeholder={p.has_key ? "Paste a new key to replace it" : p.needs_key ? "Paste API key" : "API key (optional)"}
+          placeholder={p.has_key ? "Paste a new key to replace the primary one" : p.needs_key ? "Paste API key" : "API key (optional)"}
           value={key}
           onChange={(e) => setKey(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && void save()}
@@ -387,6 +388,77 @@ function ConnectionForm({ p, autoFocus, onSaved }: { p: Provider; autoFocus?: bo
           {busy ? "Checking…" : p.local && !key.trim() ? "Connect" : "Save"}
         </button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Every saved key for a provider, in the order they are tried. Keys after the
+ * first are fallbacks: when a request fails because a key is out of quota,
+ * rate limited or rejected, the next one is used automatically.
+ */
+function KeyList({ p }: { p: Provider }) {
+  const refresh = useStore((s) => s.refreshProviders);
+  const notify = useStore((s) => s.notify);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const hints = p.key_hints ?? (p.key_hint ? [p.key_hint] : []);
+
+  const run = async (f: () => Promise<void>, done?: string) => {
+    setBusy(true);
+    try {
+      await f();
+      await refresh();
+      void useStore.getState().loadModels(p.id, true);
+      if (done) notify(done);
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const add = () =>
+    key.trim() &&
+    void run(async () => {
+      await api.addApiKey(p.id, key.trim());
+      setKey("");
+    }, `Added a fallback key for ${p.name}`);
+
+  return (
+    <div className="pv-keys">
+      <ol className="pv-key-list">
+        {hints.map((h, i) => (
+          <li key={`${i}-${h}`}>
+            <span className="pv-key-n">{i + 1}</span>
+            <span className="mono pv-key-hint">{h}</span>
+            <span className={`pv-chip ${i === 0 ? "" : "soft"}`}>{i === 0 ? "Primary" : "Fallback"}</span>
+            <span className="spacer" />
+            {hints.length > 1 && (
+              <>
+                <button className="icon-btn xs" title="Try this key earlier" disabled={busy || i === 0} onClick={() => void run(() => api.moveApiKey(p.id, i, i - 1))}>
+                  <ArrowUp size={12} />
+                </button>
+                <button className="icon-btn xs" title="Try this key later" disabled={busy || i === hints.length - 1} onClick={() => void run(() => api.moveApiKey(p.id, i, i + 1))}>
+                  <ArrowDown size={12} />
+                </button>
+              </>
+            )}
+            <button className="icon-btn xs" title="Remove this key" disabled={busy} onClick={() => void run(() => api.deleteApiKey(p.id, i), `Removed key ${i + 1}`)}>
+              <Trash2 size={12} />
+            </button>
+          </li>
+        ))}
+      </ol>
+      <div className="pv-field">
+        <KeyRound size={14} />
+        <input type="password" placeholder="Paste another key to use as a fallback" value={key} onChange={(e) => setKey(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} />
+        <button className="btn sm" onClick={add} disabled={busy || !key.trim()}>
+          <Plus size={13} /> Add key
+        </button>
+      </div>
+      <p className="muted small pv-key-note">
+        Keys are tried from the top. If one runs out of quota, hits a rate limit or is rejected, Casylum switches to the next one and tells you.
+      </p>
     </div>
   );
 }
@@ -477,7 +549,7 @@ function CustomProviderForm({ existing, done }: { existing?: CustomProvider; don
           className="text-input mono"
           type="password"
           value={key}
-          placeholder={hasKey ? "Leave empty to keep the saved key" : "Sent as a Bearer token"}
+          placeholder={hasKey ? "Leave empty to keep the saved keys" : "Sent as a Bearer token"}
           onChange={(e) => setKey(e.target.value)}
         />
       </label>

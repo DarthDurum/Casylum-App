@@ -451,6 +451,9 @@ export const useStore = create<Store>((set, get) => {
         case "error":
           patchChat(sid, () => ({ error: ev.message }));
           break;
+        case "notice":
+          get().notify(ev.message);
+          break;
         case "done":
           patchChat(sid, () => ({
             running: false,

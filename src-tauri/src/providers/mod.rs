@@ -3,6 +3,7 @@
 //! normalized `Turn`.
 
 pub mod anthropic;
+pub mod failover;
 pub mod gemini;
 pub mod models;
 pub mod openai;
@@ -133,6 +134,7 @@ pub fn base_url(id: &str, s: &crate::settings::Settings) -> Option<String> {
     (!url.is_empty()).then(|| url.trim_end_matches('/').to_string())
 }
 
+#[derive(Clone)]
 pub struct TurnRequest<'a> {
     pub provider: &'a str,
     pub model: &'a str,
@@ -373,8 +375,7 @@ pub async fn check(resp: reqwest::Response, provider: &str) -> Result<reqwest::R
     }
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
-    let msg = error_message(&body);
-    Err(anyhow!("{provider} returned {status}: {msg}"))
+    Err(failover::ApiError { provider: provider.to_string(), status, message: error_message(&body) }.into())
 }
 
 #[cfg(test)]
