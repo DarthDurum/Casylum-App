@@ -5,12 +5,14 @@ import { Modal } from "./Modal";
 import { useUpdates } from "../lib/updates";
 import { SkillsPane } from "./Skills";
 import { McpPane } from "./Mcp";
+import { PluginsPane } from "./Plugins";
 import { ProvidersPane } from "./Providers";
 import type { SettingsTab } from "../store";
 import { THEMES, resolveMode } from "../lib/themes";
 
 const TABS: Array<[SettingsTab, string]> = [
   ["providers", "Providers & keys"],
+  ["plugins", "Plugins"],
   ["mcp", "MCP servers"],
   ["skills", "Skills"],
   ["appearance", "Appearance"],
@@ -46,6 +48,7 @@ export function SettingsModal() {
         <div className={`settings-main ${flush && (tab === "skills" || tab === "mcp") ? "flush" : ""}`}>
           {tab === "skills" && <SkillsPane onEditing={setFlush} />}
           {tab === "mcp" && <McpPane onEditing={setFlush} />}
+          {tab === "plugins" && <PluginsPane />}
           {tab === "providers" && <ProvidersPane />}
           {tab === "appearance" && <AppearancePane />}
           {tab === "general" && (

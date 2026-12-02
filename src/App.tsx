@@ -10,6 +10,7 @@ import { ContextPanel } from "./components/ContextPanel";
 import { SettingsModal } from "./components/Settings";
 import { ProjectModal } from "./components/ProjectModal";
 import { Palette } from "./components/Palette";
+import { PluginCatalog } from "./components/Plugins";
 import { Onboarding } from "./components/Onboarding";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { WindowControls } from "./components/WindowControls";
@@ -115,6 +116,7 @@ export default function App() {
       {modal === "settings" && <SettingsModal />}
       {modal === "project" && <ProjectModal />}
       {modal === "palette" && <Palette />}
+      {modal === "catalog" && <PluginCatalog />}
       <WindowControls />
       <UpdateBanner />
       {toast && <div className="toast">{toast}</div>}

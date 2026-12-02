@@ -1,0 +1,235 @@
+/* Plugin catalog (its own window) and Settings > Plugins. Same surfaces as
+   the MCP and provider panes; each plugin gets a small tinted tile. */
+
+.pl-icon {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 10px;
+  color: var(--tint);
+  background: color-mix(in srgb, var(--tint) 16%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--tint) 30%, var(--line));
+}
+
+.pl-catalog {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 22px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pl-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pl-toolbar .btn {
+  height: 32px;
+  flex-shrink: 0;
+}
+.pl-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pl-cats button {
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+}
+.pl-cats button:hover {
+  border-color: var(--line-2);
+}
+.pl-cats button.on {
+  color: var(--text);
+  background: var(--raised);
+  border-color: var(--line-2);
+}
+.pl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 10px;
+}
+.pl-card {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-2);
+  transition: border-color 0.15s, background 0.15s;
+}
+.pl-card:hover {
+  border-color: var(--line-2);
+  background: var(--surface);
+}
+.pl-card p {
+  margin: 0;
+  line-height: 1.45;
+}
+.pl-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pl-card-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pl-card-name b {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.pl-get,
+.pl-installed {
+  font-size: 12px;
+  font-weight: 650;
+  padding: 3px 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.pl-get {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.pl-installed {
+  color: var(--mint);
+}
+.pl-foot {
+  margin: 4px 0 0;
+}
+
+.pl-detail {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 28px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 680px;
+}
+.pl-back {
+  align-self: flex-start;
+}
+.pl-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.pl-detail-head .pl-icon {
+  border-radius: 14px;
+}
+.pl-detail-title h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+}
+.pl-blurb {
+  margin: 0;
+  line-height: 1.5;
+}
+.pl-can {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.pl-can li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pl-can svg {
+  color: var(--mint);
+  flex-shrink: 0;
+}
+.pl-box {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-2);
+  padding: 12px 14px;
+  font-size: 13px;
+}
+.pl-box-title {
+  font-weight: 650;
+  margin-bottom: 6px;
+}
+.pl-box ol {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-2);
+  line-height: 1.45;
+}
+.pl-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pl-fields p {
+  margin: 0;
+}
+.pl-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.pl-field-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pl-help {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  text-decoration: none;
+}
+.pl-help:hover {
+  text-decoration: underline;
+}
+.pl-docs {
+  margin-left: 0;
+  align-self: flex-start;
+}
+.pl-after {
+  margin: 0;
+  line-height: 1.5;
+}
+.pl-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcp-card .pl-fields {
+  padding: 8px 0 4px;
+}
+a.link-btn {
+  text-decoration: none;
+}
