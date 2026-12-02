@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, ChevronDown, ChevronRight, Command, Folder, FolderOpen, MessageSquare, Moon, Pencil, Plus, Settings2, Sun, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Command, Folder, FolderOpen, MessageSquare, Moon, Pencil, Plus, Puzzle, Settings2, Sun, Trash2, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { basename, type SessionSummary } from "../lib/api";
 import { useStore } from "../store";
@@ -194,6 +194,9 @@ export function Rail() {
         <button className="rail-btn" onClick={() => st().openSettings(mcpErrors ? "mcp" : "providers")} title={`Settings (Ctrl+,)${mcpErrors ? ` · ${mcpTitle}` : ""}`}>
           <Settings2 size={15} /> Settings
           {mcpErrors > 0 && <span className="rail-dot err" />}
+        </button>
+        <button className="icon-btn" title="Plugin catalog" onClick={() => st().setModal("catalog")}>
+          <Puzzle size={15} />
         </button>
         <button className="icon-btn" title={`Switch to ${theme.name} ${mode === "light" ? theme.variants[0] : theme.variants[1]} (Ctrl+Shift+L)`} onClick={() => st().toggleTheme()}>
           {mode === "light" ? <Moon size={15} /> : <Sun size={15} />}

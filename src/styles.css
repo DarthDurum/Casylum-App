@@ -537,6 +537,9 @@ kbd {
   background: var(--hover);
   color: var(--text);
 }
+.rail-foot .icon-btn + .icon-btn {
+  margin-left: 0;
+}
 .rail-foot .icon-btn {
   margin-left: auto;
 }
@@ -2632,6 +2635,9 @@ body.dragging .panel-drag {
 }
 .rail-foot {
   gap: 0;
+}
+.rail-foot .icon-btn + .icon-btn {
+  margin-left: 0;
 }
 .rail-foot .icon-btn {
   flex-shrink: 0;

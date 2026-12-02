@@ -39,6 +39,8 @@ export function Palette() {
       { id: "settings", label: "Settings: providers and keys", hint: "Ctrl ,", run: () => st().openSettings("providers") },
       { id: "skills", label: "Skills: manage", run: () => st().openSettings("skills") },
       { id: "mcp", label: "MCP servers: manage", run: () => st().openSettings("mcp") },
+      { id: "catalog", label: "Plugins: browse catalog", run: () => st().setModal("catalog") },
+      { id: "plugins", label: "Plugins: turn on and off", run: () => st().openSettings("plugins") },
       { id: "new-project", label: "New project…", run: () => st().editProject(null) },
       { id: "theme", label: "Toggle light / dark theme", hint: "Ctrl Shift L", run: () => st().toggleTheme() },
       { id: "theme-system", label: "Appearance: follow system", run: () => void st().updateSettings({ theme: "system" }) },
