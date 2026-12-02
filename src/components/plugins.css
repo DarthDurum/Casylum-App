@@ -233,3 +233,10 @@
 a.link-btn {
   text-decoration: none;
 }
+.pl-box-text {
+  margin: 0 0 6px;
+  line-height: 1.5;
+}
+.pl-wait {
+  margin: 0;
+}

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowLeft, Check, ExternalLink, Eye, EyeOff, KeyRound, LayoutGrid, Puzzle, Search, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, ExternalLink, Eye, EyeOff, KeyRound, LayoutGrid, LoaderCircle, LogIn, LogOut, Puzzle, Search, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { useStore } from "../store";
 import { Modal } from "./Modal";
@@ -11,6 +11,7 @@ import {
   readValues,
   serverNameFor,
   useInstalledPlugins,
+  usesToken,
   type FieldValues,
   type InstalledPlugin,
   type PluginCategory,
@@ -74,7 +75,8 @@ export function PluginCatalog() {
   const [cat, setCat] = useState<PluginCategory | "All">("All");
   const [picked, setPicked] = useState<PluginPreset | null>(null);
   const [values, setValues] = useState<FieldValues>({});
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<null | "install" | "signin">(null);
+  const [useToken, setUseToken] = useState(false);
 
   const isInstalled = (id: string) => installed.some((i) => i.preset.id === id);
   const shown = useMemo(() => {
@@ -85,23 +87,32 @@ export function PluginCatalog() {
   const manage = () => useStore.getState().openSettings("plugins");
 
   const install = async (p: PluginPreset) => {
-    setBusy(true);
+    setBusy("install");
+    const name = serverNameFor(p, raw ?? {});
+    const signIn = !!p.signIn && !useToken;
     try {
-      await api.mcpPutServer(serverNameFor(p, raw ?? {}), buildServer(p, values));
-      notify(`${p.name} installed. Turn it on or off in Settings › Plugins.`);
+      await api.mcpPutServer(name, buildServer(p, values, !signIn));
       await useStore.getState().refreshMcp();
       await reload();
+      if (signIn) {
+        // Straight on to the browser, so installing also connects it.
+        setBusy("signin");
+        await api.mcpSignIn(name);
+        notify(`${p.name} is installed and signed in. Turn it on or off in Settings › Plugins.`);
+      } else notify(`${p.name} installed. Turn it on or off in Settings › Plugins.`);
     } catch (e) {
-      notify(String(e));
+      notify(signIn ? `${p.name} is installed, but sign-in didn't finish: ${e}. Try again from Settings › Plugins.` : String(e));
     } finally {
-      setBusy(false);
+      setBusy(null);
+      await useStore.getState().refreshMcp();
     }
   };
 
   if (picked) {
     const p = picked;
     const done = isInstalled(p.id);
-    const missing = missingFields(p, values);
+    const tokenMode = !p.signIn || useToken;
+    const missing = tokenMode ? missingFields(p, values) : [];
     return (
       <Modal title="Plugin catalog" onClose={() => setModal(null)} wide>
         <div className="pl-detail">
@@ -122,8 +133,20 @@ export function PluginCatalog() {
                 <Check size={13} /> Installed · Manage
               </button>
             ) : (
-              <button className="btn primary" disabled={busy || missing.length > 0} onClick={() => void install(p)}>
-                {busy ? "Installing…" : "Install"}
+              <button className="btn primary" disabled={!!busy || missing.length > 0} onClick={() => void install(p)}>
+                {busy === "signin" ? (
+                  <>
+                    <LoaderCircle size={13} className="spin" /> Waiting for sign-in…
+                  </>
+                ) : busy ? (
+                  "Installing…"
+                ) : tokenMode ? (
+                  "Install"
+                ) : (
+                  <>
+                    <LogIn size={13} /> Install and sign in
+                  </>
+                )}
               </button>
             )}
           </div>
@@ -135,7 +158,23 @@ export function PluginCatalog() {
               </li>
             ))}
           </ul>
-          {p.setup && !done && (
+          {!tokenMode && !done && (
+            <div className="pl-box">
+              <div className="pl-box-title">Signs in with your {p.name} account</div>
+              <p className="muted small pl-box-text">{busy === "signin" ? "Finish signing in in your browser. This page updates when you're done." : p.signIn!.note ?? `Your browser opens ${p.name}. Sign in and allow Casylum.`}</p>
+              {p.fields.length > 0 && (
+                <button className="link-btn" onClick={() => setUseToken(true)}>
+                  <KeyRound size={12} /> Use a token instead
+                </button>
+              )}
+            </div>
+          )}
+          {tokenMode && p.signIn && !done && (
+            <button className="link-btn pl-back" onClick={() => setUseToken(false)}>
+              <LogIn size={12} /> Sign in with {p.name} instead
+            </button>
+          )}
+          {p.setup && tokenMode && !done && (
             <div className="pl-box">
               <div className="pl-box-title">Before you install</div>
               <ol>
@@ -145,7 +184,7 @@ export function PluginCatalog() {
               </ol>
             </div>
           )}
-          {!done && p.fields.length > 0 && (
+          {!done && tokenMode && p.fields.length > 0 && (
             <div className="pl-fields">
               <Fields p={p} values={values} onChange={setValues} />
               <p className="muted small">Saved on this computer in mcp.json, like every MCP server.</p>
@@ -189,6 +228,7 @@ export function PluginCatalog() {
                 className="pl-card"
                 onClick={() => {
                   setValues({});
+                  setUseToken(false);
                   setPicked(p);
                 }}
               >
@@ -227,6 +267,20 @@ export function PluginsPane() {
   const { installed, loaded, reload } = useInstalledPlugins();
   const [editing, setEditing] = useState<string | null>(null);
   const [values, setValues] = useState<FieldValues>({});
+  const [signing, setSigning] = useState<string | null>(null);
+
+  const signIn = async (i: InstalledPlugin) => {
+    setSigning(i.name);
+    try {
+      await api.mcpSignIn(i.name);
+      notify(`Signed in to ${i.preset.name}`);
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      setSigning(null);
+      await refresh();
+    }
+  };
 
   const refresh = async () => {
     await useStore.getState().refreshMcp();
@@ -274,7 +328,9 @@ export function PluginsPane() {
       {installed.map((i) => {
         const status = i.server?.status ?? "connecting";
         const isEditing = editing === i.name;
-        const needs = missingFields(i.preset, readValues(i.preset, i.raw));
+        const token = usesToken(i.preset, i.raw);
+        const needs = token ? missingFields(i.preset, readValues(i.preset, i.raw)) : [];
+        const wantsSignIn = !token && status !== "disabled" && (i.server?.needs_auth || !i.server?.signed_in);
         return (
           <div key={i.name} className={`mcp-card ${status}`}>
             <div className="mcp-head">
@@ -287,13 +343,19 @@ export function PluginsPane() {
                 </div>
                 <div className="muted small pl-sub">{i.preset.blurb}</div>
               </div>
-              <span className={`mcp-state ${status}`}>{status === "connected" ? `${i.server!.tools.length} tool${i.server!.tools.length === 1 ? "" : "s"}` : STATE[status]}</span>
+              {wantsSignIn && (
+                <button className="btn primary sm" disabled={signing === i.name} onClick={() => void signIn(i)}>
+                  {signing === i.name ? <LoaderCircle size={13} className="spin" /> : <LogIn size={13} />} {signing === i.name ? "Waiting…" : "Sign in"}
+                </button>
+              )}
+              <span className={`mcp-state ${status}`}>{i.server?.needs_auth ? "Not signed in" : status === "connected" ? `${i.server!.tools.length} tool${i.server!.tools.length === 1 ? "" : "s"}` : STATE[status]}</span>
               <label className="switch" title={status === "disabled" ? "Turn on" : "Turn off"}>
                 <input type="checkbox" checked={status !== "disabled"} onChange={(e) => void toggle(i, e.target.checked)} />
                 <span />
               </label>
             </div>
-            {i.server?.error && <pre className="mcp-error">{i.server.error}</pre>}
+            {i.server?.error && !i.server.needs_auth && <pre className="mcp-error">{i.server.error}</pre>}
+            {signing === i.name && <p className="muted small pl-wait">Finish signing in in your browser.</p>}
             {isEditing && (
               <div className="pl-fields">
                 <Fields p={i.preset} values={values} onChange={setValues} />
@@ -309,7 +371,19 @@ export function PluginsPane() {
               </div>
             )}
             <div className="mcp-actions">
-              {i.preset.fields.length > 0 && !isEditing && (
+              {i.server?.signed_in && (
+                <button
+                  className="link-btn"
+                  onClick={async () => {
+                    await api.mcpSignOut(i.name);
+                    notify(`Signed out of ${i.preset.name}`);
+                    await refresh();
+                  }}
+                >
+                  <LogOut size={12} /> Sign out
+                </button>
+              )}
+              {token && i.preset.fields.length > 0 && !isEditing && (
                 <button
                   className="link-btn"
                   onClick={() => {

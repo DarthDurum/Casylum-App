@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, Braces, ChevronRight, Download, Pencil, Plus, RotateCw, ScrollText, Trash2, Wrench } from "lucide-react";
+import { ArrowLeft, Braces, ChevronRight, Download, LogIn, Pencil, Plus, RotateCw, ScrollText, Trash2, Wrench } from "lucide-react";
 import { api, type McpServer } from "../lib/api";
 import { useStore } from "../store";
 import { CodeView } from "./Code";
@@ -397,6 +397,21 @@ export function McpPane({ onEditing }: { onEditing: (editing: boolean) => void }
               <button className="link-btn" onClick={() => void showLogs(s.name)}>
                 <ScrollText size={12} /> Logs
               </button>
+              {s.needs_auth && (
+                <button
+                  className="link-btn"
+                  onClick={() => {
+                    notify(`Finish signing in to ${s.name} in your browser.`);
+                    void api
+                      .mcpSignIn(s.name)
+                      .then(() => notify(`Signed in to ${s.name}`))
+                      .catch((e) => notify(String(e)))
+                      .finally(refresh);
+                  }}
+                >
+                  <LogIn size={12} /> Sign in
+                </button>
+              )}
               <div className="spacer" />
               {s.status !== "disabled" && (
                 <button className="icon-btn sm" title="Reconnect" onClick={() => void api.mcpRestart(s.name).then(refresh)}>
