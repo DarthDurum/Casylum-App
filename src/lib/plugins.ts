@@ -4,7 +4,7 @@
 // same MCP machinery the MCP servers tab uses.
 import { useEffect, useState } from "react";
 import type { LucideIcon } from "lucide-react";
-import { BookOpen, FileText, Github, Globe, Inbox, Mail, MessageSquare, Zap } from "lucide-react";
+import { BookOpen, FileText, Github, Globe, Inbox, Layers, Mail, MessageSquare, SquareKanban, Zap } from "lucide-react";
 import { api, type McpServer } from "./api";
 import { useStore } from "../store";
 
@@ -34,8 +34,12 @@ export interface PluginPreset {
   blurb: string;
   /** What the agent can do with it, shown on the detail page. */
   can: string[];
-  /** The base server config, before fields are filled in. */
+  /** The base server config, before fields are filled in. With `signIn`,
+   * this is the "use a token instead" version. */
   server: Record<string, unknown>;
+  /** A remote server that signs in through the browser (MCP OAuth). The
+   * fields are then only for the token fallback. */
+  signIn?: { server: Record<string, unknown>; note?: string };
   fields: PluginField[];
   /** One-time steps outside Casylum, shown before installing. */
   setup?: string[];
@@ -55,6 +59,7 @@ export const PLUGINS: PluginPreset[] = [
     tint: "#ff6a3d",
     blurb: "Send email, post to Slack, add calendar events and run actions in 8,000+ apps through your Zapier account.",
     can: ["Send and draft email through Gmail or Outlook", "Create calendar events, sheets rows, tasks and more", "Only the actions you enable on mcp.zapier.com"],
+    signIn: { server: { type: "http", url: "https://mcp.zapier.com/api/mcp/mcp" }, note: "Your browser opens Zapier. Sign in and allow Casylum, then choose the apps and actions it may use on mcp.zapier.com." },
     server: { type: "http", url: "" },
     fields: [
       {
@@ -158,6 +163,7 @@ export const PLUGINS: PluginPreset[] = [
     tint: "#787774",
     blurb: "Search, read and edit the Notion pages and databases you share with it.",
     can: ["Search pages and databases", "Read and write page content", "Add database rows and comments"],
+    signIn: { server: { type: "http", url: "https://mcp.notion.com/mcp" }, note: "Your browser opens Notion. Sign in and pick the pages Casylum may use." },
     server: { command: "npx", args: ["-y", "@notionhq/notion-mcp-server"] },
     fields: [
       {
@@ -169,9 +175,37 @@ export const PLUGINS: PluginPreset[] = [
         help: { label: "Create an integration", url: "https://www.notion.so/profile/integrations" },
       },
     ],
-    after: "Needs Node.js. In Notion, share each page with the integration (••• › Connections) so it can see it.",
+    after: "With a token: needs Node.js, and share each page with the integration (••• › Connections) so it can see it.",
     docs: "https://github.com/makenotion/notion-mcp-server",
     source: "@notionhq/notion-mcp-server",
+  },
+  {
+    id: "linear",
+    name: "Linear",
+    category: "Developer",
+    icon: SquareKanban,
+    tint: "#7b83eb",
+    blurb: "Find, create and update Linear issues, projects and comments.",
+    can: ["Search and read issues and projects", "Create and update issues", "Add comments"],
+    signIn: { server: { type: "http", url: "https://mcp.linear.app/mcp" }, note: "Your browser opens Linear. Sign in and allow Casylum." },
+    server: { type: "http", url: "https://mcp.linear.app/mcp" },
+    fields: [],
+    docs: "https://linear.app/docs/mcp",
+    source: "mcp.linear.app",
+  },
+  {
+    id: "atlassian",
+    name: "Jira & Confluence",
+    category: "Developer",
+    icon: Layers,
+    tint: "#2684ff",
+    blurb: "Search and update Jira issues and Confluence pages in your Atlassian site.",
+    can: ["Search Jira and Confluence", "Create and update issues", "Read and write pages"],
+    signIn: { server: { type: "sse", url: "https://mcp.atlassian.com/v1/sse" }, note: "Your browser opens Atlassian. Sign in and pick the site Casylum may use." },
+    server: { type: "sse", url: "https://mcp.atlassian.com/v1/sse" },
+    fields: [],
+    docs: "https://support.atlassian.com/rovo/docs/getting-started-with-the-atlassian-remote-mcp-server/",
+    source: "mcp.atlassian.com",
   },
   {
     id: "browser",
@@ -216,8 +250,17 @@ export const pluginById = (id: string) => PLUGINS.find((p) => p.id === id);
 
 export type FieldValues = Record<string, string>;
 
-/** Build the mcp.json entry for a preset with the user's values. */
-export const buildServer = (p: PluginPreset, values: FieldValues) => applyValues(p, structuredClone(p.server), values);
+/** Build the mcp.json entry for a preset: the sign-in version, or the one
+ * that takes the user's token. */
+export function buildServer(p: PluginPreset, values: FieldValues, useToken = !p.signIn): Record<string, unknown> {
+  if (p.signIn && !useToken) return { ...structuredClone(p.signIn.server), plugin: p.id };
+  const out = applyValues(p, structuredClone(p.server), values);
+  if (p.signIn) out.pluginAuth = "token";
+  return out;
+}
+
+/** Whether an installed plugin uses its token fields (not browser sign-in). */
+export const usesToken = (p: PluginPreset, raw: Record<string, any>) => !p.signIn || raw.pluginAuth === "token";
 
 /** Put the user's values into an existing entry, keeping everything else in it. */
 export function applyValues(p: PluginPreset, base: Record<string, any>, values: FieldValues): Record<string, unknown> {

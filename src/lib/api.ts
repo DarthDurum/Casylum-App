@@ -128,6 +128,10 @@ export interface McpServer {
   server_name: string | null;
   server_version: string | null;
   auto_approve_all: boolean;
+  /** A remote server refused access and offers sign-in. */
+  needs_auth?: boolean;
+  /** Casylum holds a sign-in token for it. */
+  signed_in?: boolean;
 }
 
 export interface RunInfo {
@@ -234,6 +238,8 @@ export const api = {
   mcpSetEnabled: (name: string, enabled: boolean) => invoke<void>("mcp_set_enabled", { name, enabled }),
   mcpImportApps: () => invoke<{ added: string[]; skipped: string[]; sources: string[] }>("mcp_import_apps"),
   mcpRestart: (name: string) => invoke<void>("mcp_restart", { name }),
+  mcpSignIn: (name: string) => invoke<void>("mcp_sign_in", { name }),
+  mcpSignOut: (name: string) => invoke<void>("mcp_sign_out", { name }),
   mcpLogs: (name: string) => invoke<string[]>("mcp_logs", { name }),
   skillsPaths: (project?: string) => invoke<{ global: string; project: string | null }>("skills_paths", { project }),
 

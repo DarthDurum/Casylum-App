@@ -4,6 +4,7 @@
 
 pub mod client;
 pub mod config;
+pub mod oauth;
 
 use crate::types::ToolSpec;
 use client::{Client, Logs};
@@ -47,6 +48,10 @@ pub struct ServerStatus {
     pub server_name: Option<String>,
     pub server_version: Option<String>,
     pub auto_approve_all: bool,
+    /// A remote server refused access and offers sign-in.
+    pub needs_auth: bool,
+    /// Casylum holds a sign-in token for this remote server.
+    pub signed_in: bool,
 }
 
 struct Server {
@@ -60,6 +65,7 @@ struct Server {
     logs: Logs,
     /// Bumped on every (re)connect so stale tasks can tell they lost.
     generation: u64,
+    needs_auth: bool,
 }
 
 pub struct Manager {
@@ -67,6 +73,7 @@ pub struct Manager {
     http: reqwest::Client,
     app: Mutex<Option<AppHandle>>,
     next_gen: Mutex<u64>,
+    me: Mutex<std::sync::Weak<Manager>>,
 }
 
 /// `mcp__<server>__<tool>`, limited to what every provider accepts
@@ -81,6 +88,21 @@ pub fn tool_name(server: &str, tool: &str) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     full.hash(&mut h);
     format!("{}_{:08x}", &full[..55], h.finish() as u32)
+}
+
+fn remote_url(t: &Transport) -> Option<&str> {
+    match t {
+        Transport::Http { url, .. } | Transport::Sse { url, .. } => Some(url),
+        Transport::Stdio { .. } => None,
+    }
+}
+
+/// The config sets its own Authorization header, so sign-in stays out of it.
+fn has_auth_header(t: &Transport) -> bool {
+    match t {
+        Transport::Http { headers, .. } | Transport::Sse { headers, .. } => headers.keys().any(|k| k.eq_ignore_ascii_case("authorization")),
+        Transport::Stdio { .. } => false,
+    }
 }
 
 pub fn is_mcp_tool(name: &str) -> bool {
@@ -126,7 +148,7 @@ fn parse_tools(list: Vec<Value>) -> Vec<McpTool> {
 
 impl Manager {
     pub fn new(http: reqwest::Client) -> Arc<Self> {
-        Arc::new(Self { servers: Mutex::new(BTreeMap::new()), http, app: Mutex::new(None), next_gen: Mutex::new(0) })
+        Arc::new_cyclic(|me| Self { servers: Mutex::new(BTreeMap::new()), http, app: Mutex::new(None), next_gen: Mutex::new(0), me: Mutex::new(me.clone()) })
     }
 
     pub fn set_app(&self, app: AppHandle) {
@@ -180,6 +202,7 @@ impl Manager {
                         client: None,
                         logs: Arc::new(Mutex::new(VecDeque::new())),
                         generation: 0,
+                        needs_auth: false,
                     },
                 );
                 if !disabled {
@@ -212,6 +235,7 @@ impl Manager {
             }
             s.status = Status::Connecting;
             s.error = None;
+            s.needs_auth = false;
             s.generation = gen;
             (s.config.clone(), s.logs.clone())
         };
@@ -233,6 +257,7 @@ impl Manager {
                     s.info = info;
                     s.status = Status::Connected;
                     s.error = None;
+                    s.needs_auth = false;
                 }
                 Err(e) => {
                     s.client = None;
@@ -245,6 +270,10 @@ impl Manager {
                         msg = format!("{msg}\n{}", tail.join("\n"));
                     }
                     client::log(&logs, format!("Error: {e}"));
+                    if remote_url(&cfg.transport).is_some() && !has_auth_header(&cfg.transport) && e.downcast_ref::<client::HttpError>().is_some_and(|h| h.status == 401) {
+                        s.needs_auth = true;
+                        msg = "This server needs you to sign in.".into();
+                    }
                     s.error = Some(msg);
                 }
             }
@@ -274,6 +303,8 @@ impl Manager {
         };
         // npx/uvx may download the package on first run, so allow time.
         let init_timeout = Duration::from_secs(if matches!(cfg.transport, Transport::Stdio { .. }) { 120 } else { 45 });
+        let transport = self.with_sign_in(&cfg.transport, &logs).await;
+        let cfg = &ServerConfig { transport, ..cfg.clone() };
         let client = Client::connect(&cfg.transport, self.http.clone(), logs.clone(), make_cb()).await?;
         let init = match client.initialize(init_timeout).await {
             Ok(r) => r,
@@ -291,6 +322,33 @@ impl Manager {
             }
         };
         self.finish_connect(client, init).await
+    }
+
+    /// Add the stored sign-in token, refreshing it first if needed.
+    async fn with_sign_in(&self, t: &Transport, logs: &Logs) -> Transport {
+        let Some(url) = remote_url(t) else { return t.clone() };
+        if has_auth_header(t) || !oauth::has_token(url) {
+            return t.clone();
+        }
+        let Some(token) = oauth::access_token(&self.http, url).await else {
+            client::log(logs, "The saved sign-in couldn't be refreshed; sign in again.");
+            return t.clone();
+        };
+        let add = |h: &BTreeMap<String, String>| {
+            let mut h = h.clone();
+            h.insert("Authorization".into(), format!("Bearer {token}"));
+            h
+        };
+        match t {
+            Transport::Http { url, headers } => Transport::Http { url: url.clone(), headers: add(headers) },
+            Transport::Sse { url, headers } => Transport::Sse { url: url.clone(), headers: add(headers) },
+            other => other.clone(),
+        }
+    }
+
+    /// The URL of a remote server, for sign-in.
+    pub fn url_of(&self, name: &str) -> Option<String> {
+        self.servers.lock().get(name).and_then(|s| remote_url(&s.config.transport).map(str::to_string))
     }
 
     async fn finish_connect(
@@ -340,6 +398,8 @@ impl Manager {
                     server_name: s.info.as_ref().map(|i| i.0.clone()).filter(|n| !n.is_empty()),
                     server_version: s.info.as_ref().map(|i| i.1.clone()).filter(|n| !n.is_empty()),
                     auto_approve_all: s.config.auto_approve == config::AutoApprove::All,
+                    needs_auth: s.needs_auth,
+                    signed_in: remote_url(&s.config.transport).is_some_and(oauth::has_token),
                 }
             })
             .collect()
@@ -420,7 +480,15 @@ impl Manager {
                 let is_error = r.get("isError").and_then(|e| e.as_bool()).unwrap_or(false);
                 crate::tools::ToolOutput { content: text, is_error, meta }
             }
-            Err(e) => crate::tools::ToolOutput { content: format!("MCP server {server} failed: {e}"), is_error: true, meta },
+            Err(e) => {
+                // An expired sign-in: reconnect, which refreshes the token.
+                if e.downcast_ref::<client::HttpError>().is_some_and(|h| h.status == 401) {
+                    if let Some(me) = self.me.lock().upgrade() {
+                        me.start(&server);
+                    }
+                }
+                crate::tools::ToolOutput { content: format!("MCP server {server} failed: {e}"), is_error: true, meta }
+            }
         }
     }
 

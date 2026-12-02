@@ -466,6 +466,27 @@ fn mcp_restart(st: State<'_, App>, name: String) {
     st.mcp.restart(&name);
 }
 
+/// Sign in to a remote server in the browser, then reconnect it.
+#[tauri::command]
+async fn mcp_sign_in(st: State<'_, App>, name: String) -> Res<()> {
+    let url = st.mcp.url_of(&name).ok_or_else(|| format!("{name} isn't a remote server, so it has no sign-in."))?;
+    let http = st.http.clone();
+    mcp::oauth::authorize(&http, &url, |u| tauri_plugin_opener::open_url(u, None::<&str>).map_err(|e| anyhow::anyhow!("Couldn't open the browser: {e}")))
+        .await
+        .map_err(e)?;
+    st.mcp.restart(&name);
+    Ok(())
+}
+
+#[tauri::command]
+fn mcp_sign_out(st: State<'_, App>, name: String) -> Res<()> {
+    if let Some(url) = st.mcp.url_of(&name) {
+        mcp::oauth::forget(&url).map_err(e)?;
+    }
+    st.mcp.restart(&name);
+    Ok(())
+}
+
 #[tauri::command]
 fn mcp_logs(st: State<'_, App>, name: String) -> Vec<String> {
     st.mcp.logs(&name)
@@ -557,6 +578,8 @@ pub fn run() {
             mcp_remove_server,
             mcp_set_enabled,
             mcp_restart,
+            mcp_sign_in,
+            mcp_sign_out,
             mcp_import_apps,
             mcp_logs,
             set_messages,

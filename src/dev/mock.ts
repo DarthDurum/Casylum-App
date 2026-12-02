@@ -162,10 +162,11 @@ export function installMock() {
             { name: "filesystem", transport: "stdio", target: "npx -y @modelcontextprotocol/server-filesystem /Users/you/notes", status: "connected", error: null, server_name: null, server_version: null, auto_approve_all: true, tools: [{ name: "read_text_file", description: "Read a file", read_only: true }] },
             { name: "postgres", transport: "stdio", target: "uvx mcp-server-postgres postgresql://localhost/shop", status: "error", error: "Couldn't start \"uvx\": No such file or directory. Check that it is installed and on your PATH.", server_name: null, server_version: null, auto_approve_all: false, tools: [] },
             { name: "browser", transport: "sse", target: "http://localhost:8931/sse", status: "disabled", error: null, server_name: null, server_version: null, auto_approve_all: false, tools: [] },
-            { name: "zapier", transport: "http", target: "https://mcp.zapier.com/api/mcp/s/…/mcp", status: "connected", error: null, server_name: "zapier", server_version: "1.0", auto_approve_all: false, tools: [
+            { name: "zapier", transport: "http", target: "https://mcp.zapier.com/api/mcp/s/…/mcp", status: "connected", error: null, server_name: "zapier", server_version: "1.0", auto_approve_all: false, signed_in: true, tools: [
               { name: "gmail_send_email", description: "Send an email from Gmail.", read_only: false },
               { name: "google_calendar_create_event", description: "Create a calendar event.", read_only: false },
             ] },
+            { name: "notion", transport: "http", target: "https://mcp.notion.com/mcp", status: "error", error: "This server needs you to sign in.", server_name: null, server_version: null, auto_approve_all: false, tools: [], needs_auth: true, signed_in: false },
             { name: "slack", transport: "stdio", target: "npx -y @zencoderai/slack-mcp-server", status: "disabled", error: null, server_name: null, server_version: null, auto_approve_all: false, tools: [] },
           ];
         case "mcp_config":
@@ -174,7 +175,8 @@ export function installMock() {
             text: JSON.stringify({
               mcpServers: {
                 github: { type: "http", url: "https://api.githubcopilot.com/mcp/" },
-                zapier: { plugin: "zapier", type: "http", url: "https://mcp.zapier.com/api/mcp/s/abc/mcp" },
+                zapier: { plugin: "zapier", type: "http", url: "https://mcp.zapier.com/api/mcp/mcp" },
+                notion: { plugin: "notion", type: "http", url: "https://mcp.notion.com/mcp" },
                 slack: { plugin: "slack", command: "npx", args: ["-y", "@zencoderai/slack-mcp-server"], env: { SLACK_BOT_TOKEN: "xoxb-1" }, disabled: true },
               },
             }),
