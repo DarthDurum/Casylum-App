@@ -180,7 +180,7 @@ export function installMock() {
             text: JSON.stringify({
               mcpServers: {
                 github: { type: "http", url: "https://api.githubcopilot.com/mcp/" },
-                zapier: { plugin: "zapier", type: "http", url: "https://mcp.zapier.com/api/mcp/mcp" },
+                zapier: { plugin: "zapier", type: "http", url: "https://mcp.zapier.com/api/v1/connect" },
                 notion: { plugin: "notion", type: "http", url: "https://mcp.notion.com/mcp" },
                 gmail: { plugin: "gmail", command: "npx", args: ["-y", "@gongrzhe/server-gmail-autoauth-mcp"] },
                 slack: { plugin: "slack", command: "npx", args: ["-y", "@zencoderai/slack-mcp-server"], env: { SLACK_BOT_TOKEN: "xoxb-1" }, disabled: true },

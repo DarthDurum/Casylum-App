@@ -165,6 +165,7 @@ impl Manager {
     /// Bring running servers in line with `mcp.json`: start new or changed
     /// ones, stop removed or disabled ones. Returns a config error, if any.
     pub fn sync(self: &Arc<Self>) -> Option<String> {
+        config::migrate_plugins();
         let parsed = config::parse_all(&config::read_text());
         let (wanted, err) = match parsed {
             Ok(w) => (w, None),
