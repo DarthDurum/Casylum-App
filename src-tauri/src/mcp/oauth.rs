@@ -33,6 +33,9 @@ pub struct Saved {
     pub client_secret: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource: Option<String>,
+    /// The client authenticates to the token endpoint with a Basic header.
+    #[serde(default)]
+    pub basic_auth: bool,
 }
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -111,7 +114,7 @@ pub async fn refresh(http: &reqwest::Client, url: &str) -> Result<String> {
     if let Some(r) = &s.resource {
         form.push(("resource", r.clone()));
     }
-    let tok = token_request(http, &s.token_endpoint, &form).await?;
+    let tok = token_request_as(http, &s.token_endpoint, &form, s.basic_auth && s.client_secret.is_some()).await?;
     let next = Saved {
         access_token: tok.access_token.clone(),
         refresh_token: tok.refresh_token.or(Some(rt)),
@@ -133,8 +136,23 @@ pub(crate) struct TokenResponse {
     pub scope: Option<String>,
 }
 
+/// POST to a token endpoint. A `client_secret` in the form goes in a Basic
+/// header instead when the server registered the client for that.
 pub(crate) async fn token_request(http: &reqwest::Client, endpoint: &str, form: &[(&str, String)]) -> Result<TokenResponse> {
-    let resp = http.post(endpoint).header("Accept", "application/json").form(form).timeout(Duration::from_secs(30)).send().await?;
+    token_request_as(http, endpoint, form, false).await
+}
+
+async fn token_request_as(http: &reqwest::Client, endpoint: &str, form: &[(&str, String)], basic: bool) -> Result<TokenResponse> {
+    let mut rb = http.post(endpoint).header("Accept", "application/json").timeout(Duration::from_secs(30));
+    if basic {
+        let id = form.iter().find(|(k, _)| *k == "client_id").map(|(_, v)| v.as_str()).unwrap_or("");
+        let secret = form.iter().find(|(k, _)| *k == "client_secret").map(|(_, v)| v.as_str()).unwrap_or("");
+        let rest: Vec<(&str, String)> = form.iter().filter(|(k, _)| *k != "client_secret").cloned().collect();
+        rb = rb.basic_auth(id, Some(secret)).form(&rest);
+    } else {
+        rb = rb.form(form);
+    }
+    let resp = rb.send().await?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
@@ -246,7 +264,15 @@ async fn discover(http: &reqwest::Client, server_url: &str) -> Result<Endpoints>
         .as_ref()
         .and_then(|p| p.get("scopes_supported"))
         .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>())
+        .filter(|s| !s.is_empty())
+        // No protected-resource metadata (Zapier, for one): ask for the
+        // sign-in server's basic identity scopes, which OIDC servers expect.
+        .or_else(|| {
+            meta.as_ref().and_then(|m| m.get("scopes_supported")).and_then(|v| v.as_array()).map(|a| {
+                a.iter().filter_map(|x| x.as_str()).filter(|s| matches!(*s, "openid" | "profile" | "email" | "offline_access")).map(str::to_string).collect()
+            })
+        })
         .unwrap_or_default();
     let resource = prm.as_ref().and_then(|p| p.get("resource")).and_then(|r| r.as_str()).map(str::to_string).or_else(|| Some(server_url.trim_end_matches('/').to_string()));
     Ok(Endpoints {
@@ -299,8 +325,16 @@ pub(crate) async fn wait_for_code(listener: tokio::net::TcpListener, path: &str,
 
 /// Run the whole sign-in: discover, register, open the browser, wait, swap
 /// the code for tokens and store them.
-pub async fn authorize(http: &reqwest::Client, server_url: &str, open: impl Fn(&str) -> Result<()>) -> Result<()> {
+pub async fn authorize(http: &reqwest::Client, server_url: &str, open: impl Fn(&str) -> Result<()>, log: impl Fn(String)) -> Result<()> {
     let ep = discover(http, server_url).await?;
+    log(format!(
+        "Sign-in: authorize {} · token {} · register {} · scopes [{}] · resource {}",
+        ep.authorize,
+        ep.token,
+        ep.register.as_deref().unwrap_or("none"),
+        ep.scopes.join(" "),
+        ep.resource.as_deref().unwrap_or("none")
+    ));
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let redirect = format!("http://127.0.0.1:{}/callback", listener.local_addr()?.port());
@@ -324,6 +358,9 @@ pub async fn authorize(http: &reqwest::Client, server_url: &str, open: impl Fn(&
     let reg: Value = reg.json().await.unwrap_or(Value::Null);
     let client_id = reg.get("client_id").and_then(|c| c.as_str()).map(str::to_string).ok_or_else(|| anyhow!("The sign-in server didn't register Casylum ({status}): {}", reg.to_string().chars().take(300).collect::<String>()))?;
     let client_secret = reg.get("client_secret").and_then(|c| c.as_str()).map(str::to_string);
+    // We ask for a public client, but a server may hand back a secret for Basic auth.
+    let basic_auth = client_secret.is_some() && reg.get("token_endpoint_auth_method").and_then(|m| m.as_str()) == Some("client_secret_basic");
+    log(format!("Sign-in: registered client {client_id}{}", if client_secret.is_some() { " (with secret)" } else { "" }));
 
     let verifier = random();
     let challenge = b64(&Sha256::digest(verifier.as_bytes()));
@@ -346,6 +383,7 @@ pub async fn authorize(http: &reqwest::Client, server_url: &str, open: impl Fn(&
     open(auth_url.as_str())?;
 
     let code = tokio::time::timeout(Duration::from_secs(300), wait_for_code(listener, "/callback", &state)).await.map_err(|_| anyhow!("Sign-in timed out. Try again."))??;
+    log("Sign-in: got the code back from the browser".into());
 
     let mut form = vec![
         ("grant_type", "authorization_code".to_string()),
@@ -357,10 +395,36 @@ pub async fn authorize(http: &reqwest::Client, server_url: &str, open: impl Fn(&
     if let Some(sec) = &client_secret {
         form.push(("client_secret", sec.clone()));
     }
-    if let Some(r) = &ep.resource {
+    let mut resource = ep.resource.clone();
+    if let Some(r) = &resource {
         form.push(("resource", r.clone()));
     }
-    let tok = token_request(http, &ep.token, &form).await?;
+    let tok = match token_request_as(http, &ep.token, &form, basic_auth).await {
+        Ok(t) => t,
+        // Some servers reject the `resource` parameter; a refused request
+        // doesn't use up the code, so try once without it.
+        Err(e) if resource.is_some() => {
+            log(format!("Sign-in: token request failed ({e}); retrying without resource"));
+            form.retain(|(k, _)| *k != "resource");
+            resource = None;
+            match token_request_as(http, &ep.token, &form, basic_auth).await {
+                Ok(t) => t,
+                Err(e2) => {
+                    log(format!("Sign-in: token request failed: {e2}"));
+                    return Err(e2);
+                }
+            }
+        }
+        Err(e) => {
+            log(format!("Sign-in: token request failed: {e}"));
+            return Err(e);
+        }
+    };
+    log(format!(
+        "Sign-in: got an access token{}{}",
+        if tok.refresh_token.is_some() { " and a refresh token" } else { "" },
+        tok.expires_in.map(|e| format!(", valid {e}s")).unwrap_or_default()
+    ));
     store(
         server_url,
         Saved {
@@ -370,7 +434,8 @@ pub async fn authorize(http: &reqwest::Client, server_url: &str, open: impl Fn(&
             token_endpoint: ep.token,
             client_id,
             client_secret,
-            resource: ep.resource,
+            resource,
+            basic_auth,
         },
     )
 }

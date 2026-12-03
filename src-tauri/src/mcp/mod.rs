@@ -304,7 +304,9 @@ impl Manager {
         };
         // npx/uvx may download the package on first run, so allow time.
         let init_timeout = Duration::from_secs(if matches!(cfg.transport, Transport::Stdio { .. }) { 120 } else { 45 });
+        let original = cfg.transport.clone();
         let transport = self.with_sign_in(&cfg.transport, &logs).await;
+        let used_token = has_auth_header(&transport) && !has_auth_header(&original);
         let cfg = &ServerConfig { transport, ..cfg.clone() };
         let client = Client::connect(&cfg.transport, self.http.clone(), logs.clone(), make_cb()).await?;
         let init = match client.initialize(init_timeout).await {
@@ -319,10 +321,45 @@ impl Manager {
             }
             Err(e) => {
                 client.shutdown();
-                return Err(e);
+                let Some(h) = e.downcast_ref::<client::HttpError>().filter(|h| h.status == 401) else { return Err(e) };
+                client::log(&logs, format!("401 from the server · WWW-Authenticate: {} · {}", h.www_auth.as_deref().unwrap_or("none"), h.body.trim()));
+                if !used_token {
+                    return Err(e);
+                }
+                // We sent a saved sign-in and it was refused: refresh once and retry.
+                let url = remote_url(&original).unwrap_or_default().to_string();
+                let detail = format!("{} {}", h.www_auth.as_deref().unwrap_or(""), h.body.trim()).trim().to_string();
+                match oauth::refresh(&self.http, &url).await {
+                    Ok(_) => {
+                        client::log(&logs, "Refreshed the sign-in; trying again");
+                        let t = self.with_sign_in(&original, &logs).await;
+                        let retry = Client::connect(&t, self.http.clone(), logs.clone(), make_cb()).await?;
+                        match retry.initialize(init_timeout).await {
+                            Ok(r) => return self.finish_connect(retry, r).await,
+                            Err(e2) => {
+                                retry.shutdown();
+                                if e2.downcast_ref::<client::HttpError>().is_some_and(|h| h.status == 401) {
+                                    return Err(anyhow::anyhow!("Signed in, but the server still refused access. Sign out and sign in again. {detail}"));
+                                }
+                                return Err(e2);
+                            }
+                        }
+                    }
+                    Err(r) => {
+                        client::log(&logs, format!("Couldn't refresh the sign-in: {r}"));
+                        return Err(anyhow::anyhow!("Signed in, but the server refused the saved sign-in. Sign out and sign in again. {detail}"));
+                    }
+                }
             }
         };
         self.finish_connect(client, init).await
+    }
+
+    /// Add a line to a server's logs.
+    pub fn log_to(&self, name: &str, line: String) {
+        if let Some(s) = self.servers.lock().get(name) {
+            client::log(&s.logs, line);
+        }
     }
 
     /// Add the stored sign-in token, refreshing it first if needed.

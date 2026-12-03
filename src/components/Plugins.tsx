@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Check, ExternalLink, Eye, EyeOff, KeyRound, LayoutGrid, LoaderCircle, LogIn, LogOut, Puzzle, Search, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, ExternalLink, Eye, EyeOff, KeyRound, LayoutGrid, LoaderCircle, LogIn, LogOut, Puzzle, ScrollText, Search, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { useStore } from "../store";
 import { Modal } from "./Modal";
@@ -285,6 +285,12 @@ export function PluginsPane() {
   const [editing, setEditing] = useState<string | null>(null);
   const [values, setValues] = useState<FieldValues>({});
   const [signing, setSigning] = useState<string | null>(null);
+  const [logs, setLogs] = useState<Record<string, string[] | undefined>>({});
+  const toggleLogs = async (name: string) => {
+    if (logs[name]) return setLogs((l) => ({ ...l, [name]: undefined }));
+    const got = await api.mcpLogs(name).catch(() => [] as string[]);
+    setLogs((l) => ({ ...l, [name]: got }));
+  };
   // Google plugins keep their sign-in in files Casylum writes; ask about those.
   const [googleIn, setGoogleIn] = useState<Record<string, boolean>>({});
   const googleKey = installed
@@ -434,6 +440,9 @@ export function PluginsPane() {
                   <KeyRound size={12} /> Keys
                 </button>
               )}
+              <button className="link-btn" onClick={() => void toggleLogs(i.name)}>
+                <ScrollText size={12} /> Logs
+              </button>
               <a className="link-btn" href={i.preset.docs}>
                 <ExternalLink size={12} /> Docs
               </a>
@@ -450,6 +459,7 @@ export function PluginsPane() {
                 <Trash2 size={13} />
               </button>
             </div>
+            {logs[i.name] && <pre className="mcp-logs">{logs[i.name]!.join("\n") || "No output yet."}</pre>}
           </div>
         );
       })}

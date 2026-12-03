@@ -377,8 +377,9 @@ impl Client {
                 }
                 let status = resp.status();
                 if !status.is_success() {
+                    let www_auth = resp.headers().get("www-authenticate").and_then(|v| v.to_str().ok()).map(str::to_string);
                     let body = resp.text().await.unwrap_or_default();
-                    return Err(HttpError { status: status.as_u16(), body: body.chars().take(400).collect() }.into());
+                    return Err(HttpError { status: status.as_u16(), body: body.chars().take(400).collect(), www_auth }.into());
                 }
                 if !want_reply || status == reqwest::StatusCode::ACCEPTED {
                     return Ok(());
@@ -523,6 +524,8 @@ impl Client {
 pub struct HttpError {
     pub status: u16,
     pub body: String,
+    /// The WWW-Authenticate header of a 401, for sign-in and the logs.
+    pub www_auth: Option<String>,
 }
 
 impl std::fmt::Display for HttpError {
