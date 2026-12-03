@@ -1,6 +1,7 @@
 mod agent;
 mod keys;
 mod mcp;
+mod net;
 mod projects;
 mod providers;
 mod settings;
@@ -25,7 +26,9 @@ struct App {
 type Res<T> = Result<T, String>;
 
 fn e<E: std::fmt::Display>(err: E) -> String {
-    err.to_string()
+    // `{:#}` keeps an anyhow chain's causes (e.g. the TLS or DNS error under
+    // "error sending request").
+    format!("{err:#}")
 }
 
 // ---------- settings & keys ----------
@@ -557,11 +560,7 @@ fn pty_kill(st: State<'_, App>, id: String) {
 pub fn run() {
     // Plugin configs point at their own files with ${CASYLUM_DATA}/plugins/….
     std::env::set_var("CASYLUM_DATA", settings::data_dir());
-    let http = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(20))
-        .user_agent(concat!("Casylum/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .expect("http client");
+    let http = net::client();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
