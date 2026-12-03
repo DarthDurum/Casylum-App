@@ -487,6 +487,37 @@ fn mcp_sign_out(st: State<'_, App>, name: String) -> Res<()> {
     Ok(())
 }
 
+/// Run a local server's own browser sign-in, then reconnect it.
+#[tauri::command]
+async fn mcp_run_login(st: State<'_, App>, name: String, args: Vec<String>) -> Res<()> {
+    st.mcp.run_login(&name, &args).await.map_err(e)?;
+    st.mcp.restart(&name);
+    Ok(())
+}
+
+/// Whether "Sign in with Google" is built in, and whether this plugin is signed in.
+#[tauri::command]
+fn google_status(plugin: String) -> Value {
+    json!({ "available": mcp::google::available(), "signed_in": mcp::google::signed_in(&plugin) })
+}
+
+#[tauri::command]
+async fn google_sign_in(st: State<'_, App>, name: String, plugin: String, scopes: Vec<String>) -> Res<()> {
+    let http = st.http.clone();
+    mcp::google::sign_in(&http, &plugin, &scopes, |u| tauri_plugin_opener::open_url(u, None::<&str>).map_err(|e| anyhow::anyhow!("Couldn't open the browser: {e}")))
+        .await
+        .map_err(e)?;
+    st.mcp.restart(&name);
+    Ok(())
+}
+
+#[tauri::command]
+fn google_sign_out(st: State<'_, App>, name: String, plugin: String) -> Res<()> {
+    mcp::google::sign_out(&plugin).map_err(e)?;
+    st.mcp.restart(&name);
+    Ok(())
+}
+
 #[tauri::command]
 fn mcp_logs(st: State<'_, App>, name: String) -> Vec<String> {
     st.mcp.logs(&name)
@@ -524,6 +555,8 @@ fn pty_kill(st: State<'_, App>, id: String) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Plugin configs point at their own files with ${CASYLUM_DATA}/plugins/….
+    std::env::set_var("CASYLUM_DATA", settings::data_dir());
     let http = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(20))
         .user_agent(concat!("Casylum/", env!("CARGO_PKG_VERSION")))
@@ -580,6 +613,10 @@ pub fn run() {
             mcp_restart,
             mcp_sign_in,
             mcp_sign_out,
+            mcp_run_login,
+            google_status,
+            google_sign_in,
+            google_sign_out,
             mcp_import_apps,
             mcp_logs,
             set_messages,

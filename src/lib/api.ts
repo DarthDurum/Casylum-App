@@ -240,6 +240,10 @@ export const api = {
   mcpRestart: (name: string) => invoke<void>("mcp_restart", { name }),
   mcpSignIn: (name: string) => invoke<void>("mcp_sign_in", { name }),
   mcpSignOut: (name: string) => invoke<void>("mcp_sign_out", { name }),
+  mcpRunLogin: (name: string, args: string[]) => invoke<void>("mcp_run_login", { name, args }),
+  googleStatus: (plugin: string) => invoke<{ available: boolean; signed_in: boolean }>("google_status", { plugin }),
+  googleSignIn: (name: string, plugin: string, scopes: string[]) => invoke<void>("google_sign_in", { name, plugin, scopes }),
+  googleSignOut: (name: string, plugin: string) => invoke<void>("google_sign_out", { name, plugin }),
   mcpLogs: (name: string) => invoke<string[]>("mcp_logs", { name }),
   skillsPaths: (project?: string) => invoke<{ global: string; project: string | null }>("skills_paths", { project }),
 

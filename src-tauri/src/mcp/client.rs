@@ -103,7 +103,7 @@ fn augmented_path() -> String {
     dirs.join(":")
 }
 
-fn stdio_command(command: &str, args: &[String], env: &BTreeMap<String, String>, cwd: Option<&str>) -> tokio::process::Command {
+pub(crate) fn stdio_command(command: &str, args: &[String], env: &BTreeMap<String, String>, cwd: Option<&str>) -> tokio::process::Command {
     #[cfg(windows)]
     let mut c = {
         // `npx`, `uvx` etc. are .cmd shims that CreateProcess can't start

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Check, ExternalLink, Eye, EyeOff, KeyRound, LayoutGrid, LoaderCircle, LogIn, LogOut, Puzzle, Search, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { useStore } from "../store";
@@ -10,6 +10,7 @@ import {
   missingFields,
   readValues,
   serverNameFor,
+  signInPlugin,
   useInstalledPlugins,
   usesToken,
   type FieldValues,
@@ -77,6 +78,15 @@ export function PluginCatalog() {
   const [values, setValues] = useState<FieldValues>({});
   const [busy, setBusy] = useState<null | "install" | "signin">(null);
   const [useToken, setUseToken] = useState(false);
+  // Whether this build has Casylum's Google sign-in (for Gmail).
+  const [google, setGoogle] = useState(true);
+  useEffect(() => {
+    if (picked?.signIn?.kind === "google")
+      api
+        .googleStatus(picked.id)
+        .then((g) => setGoogle(g.available))
+        .catch(() => setGoogle(false));
+  }, [picked]);
 
   const isInstalled = (id: string) => installed.some((i) => i.preset.id === id);
   const shown = useMemo(() => {
@@ -97,7 +107,7 @@ export function PluginCatalog() {
       if (signIn) {
         // Straight on to the browser, so installing also connects it.
         setBusy("signin");
-        await api.mcpSignIn(name);
+        await signInPlugin(p, name);
         notify(`${p.name} is installed and signed in. Turn it on or off in Settings › Plugins.`);
       } else notify(`${p.name} installed. Turn it on or off in Settings › Plugins.`);
     } catch (e) {
@@ -113,6 +123,7 @@ export function PluginCatalog() {
     const done = isInstalled(p.id);
     const tokenMode = !p.signIn || useToken;
     const missing = tokenMode ? missingFields(p, values) : [];
+    const blocked = p.signIn?.kind === "google" && !google;
     return (
       <Modal title="Plugin catalog" onClose={() => setModal(null)} wide>
         <div className="pl-detail">
@@ -133,7 +144,7 @@ export function PluginCatalog() {
                 <Check size={13} /> Installed · Manage
               </button>
             ) : (
-              <button className="btn primary" disabled={!!busy || missing.length > 0} onClick={() => void install(p)}>
+              <button className="btn primary" disabled={!!busy || missing.length > 0 || blocked} onClick={() => void install(p)}>
                 {busy === "signin" ? (
                   <>
                     <LoaderCircle size={13} className="spin" /> Waiting for sign-in…
@@ -161,7 +172,13 @@ export function PluginCatalog() {
           {!tokenMode && !done && (
             <div className="pl-box">
               <div className="pl-box-title">Signs in with your {p.name} account</div>
-              <p className="muted small pl-box-text">{busy === "signin" ? "Finish signing in in your browser. This page updates when you're done." : p.signIn!.note ?? `Your browser opens ${p.name}. Sign in and allow Casylum.`}</p>
+              <p className="muted small pl-box-text">
+                {blocked
+                  ? `${p.name} sign-in isn't in this version of Casylum yet. To send ${p.name} email now, install Zapier and sign in there.`
+                  : busy === "signin"
+                    ? "Finish signing in in your browser. This page updates when you're done."
+                    : (p.signIn!.note ?? `Your browser opens ${p.name}. Sign in and allow Casylum.`)}
+              </p>
               {p.fields.length > 0 && (
                 <button className="link-btn" onClick={() => setUseToken(true)}>
                   <KeyRound size={12} /> Use a token instead
@@ -268,11 +285,24 @@ export function PluginsPane() {
   const [editing, setEditing] = useState<string | null>(null);
   const [values, setValues] = useState<FieldValues>({});
   const [signing, setSigning] = useState<string | null>(null);
+  // Google plugins keep their sign-in in files Casylum writes; ask about those.
+  const [googleIn, setGoogleIn] = useState<Record<string, boolean>>({});
+  const googleKey = installed
+    .filter((i) => i.preset.signIn?.kind === "google")
+    .map((i) => i.preset.id)
+    .join(",");
+  useEffect(() => {
+    for (const id of googleKey.split(",").filter(Boolean))
+      void api
+        .googleStatus(id)
+        .then((g) => setGoogleIn((m) => ({ ...m, [id]: g.signed_in })))
+        .catch(() => {});
+  }, [googleKey, signing]);
 
   const signIn = async (i: InstalledPlugin) => {
     setSigning(i.name);
     try {
-      await api.mcpSignIn(i.name);
+      await signInPlugin(i.preset, i.name);
       notify(`Signed in to ${i.preset.name}`);
     } catch (e) {
       notify(String(e));
@@ -330,7 +360,11 @@ export function PluginsPane() {
         const isEditing = editing === i.name;
         const token = usesToken(i.preset, i.raw);
         const needs = token ? missingFields(i.preset, readValues(i.preset, i.raw)) : [];
-        const wantsSignIn = !token && status !== "disabled" && (i.server?.needs_auth || !i.server?.signed_in);
+        const kind = i.preset.signIn?.kind ?? "mcp";
+        // Signed in: known for remote and Google sign-in; a local login command can't be asked.
+        const signedIn = token ? false : kind === "google" ? !!googleIn[i.preset.id] : kind === "command" ? status === "connected" : !!i.server?.signed_in;
+        const notSignedIn = !token && kind !== "command" && !signedIn;
+        const wantsSignIn = !token && status !== "disabled" && (i.server?.needs_auth || notSignedIn || (kind === "command" && status === "error"));
         return (
           <div key={i.name} className={`mcp-card ${status}`}>
             <div className="mcp-head">
@@ -348,13 +382,13 @@ export function PluginsPane() {
                   {signing === i.name ? <LoaderCircle size={13} className="spin" /> : <LogIn size={13} />} {signing === i.name ? "Waiting…" : "Sign in"}
                 </button>
               )}
-              <span className={`mcp-state ${status}`}>{i.server?.needs_auth ? "Not signed in" : status === "connected" ? `${i.server!.tools.length} tool${i.server!.tools.length === 1 ? "" : "s"}` : STATE[status]}</span>
+              <span className={`mcp-state ${status}`}>{notSignedIn || i.server?.needs_auth ? "Not signed in" : status === "connected" ? `${i.server!.tools.length} tool${i.server!.tools.length === 1 ? "" : "s"}` : STATE[status]}</span>
               <label className="switch" title={status === "disabled" ? "Turn on" : "Turn off"}>
                 <input type="checkbox" checked={status !== "disabled"} onChange={(e) => void toggle(i, e.target.checked)} />
                 <span />
               </label>
             </div>
-            {i.server?.error && !i.server.needs_auth && <pre className="mcp-error">{i.server.error}</pre>}
+            {i.server?.error && !i.server.needs_auth && !notSignedIn && <pre className="mcp-error">{i.server.error}</pre>}
             {signing === i.name && <p className="muted small pl-wait">Finish signing in in your browser.</p>}
             {isEditing && (
               <div className="pl-fields">
@@ -371,11 +405,17 @@ export function PluginsPane() {
               </div>
             )}
             <div className="mcp-actions">
-              {i.server?.signed_in && (
+              {kind === "command" && !token && !wantsSignIn && (
+                <button className="link-btn" disabled={signing === i.name} onClick={() => void signIn(i)}>
+                  <LogIn size={12} /> Sign in again
+                </button>
+              )}
+              {kind !== "command" && signedIn && (
                 <button
                   className="link-btn"
                   onClick={async () => {
-                    await api.mcpSignOut(i.name);
+                    if (kind === "google") await api.googleSignOut(i.name, i.preset.id);
+                    else await api.mcpSignOut(i.name);
                     notify(`Signed out of ${i.preset.name}`);
                     await refresh();
                   }}
