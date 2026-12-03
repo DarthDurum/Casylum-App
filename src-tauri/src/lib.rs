@@ -474,9 +474,19 @@ fn mcp_restart(st: State<'_, App>, name: String) {
 async fn mcp_sign_in(st: State<'_, App>, name: String) -> Res<()> {
     let url = st.mcp.url_of(&name).ok_or_else(|| format!("{name} isn't a remote server, so it has no sign-in."))?;
     let http = st.http.clone();
-    mcp::oauth::authorize(&http, &url, |u| tauri_plugin_opener::open_url(u, None::<&str>).map_err(|e| anyhow::anyhow!("Couldn't open the browser: {e}")))
-        .await
-        .map_err(e)?;
+    let mcp = st.mcp.clone();
+    let log_name = name.clone();
+    let res = mcp::oauth::authorize(
+        &http,
+        &url,
+        |u| tauri_plugin_opener::open_url(u, None::<&str>).map_err(|e| anyhow::anyhow!("Couldn't open the browser: {e}")),
+        move |l| mcp.log_to(&log_name, l),
+    )
+    .await;
+    if let Err(err) = &res {
+        st.mcp.log_to(&name, format!("Sign-in failed: {err}"));
+    }
+    res.map_err(e)?;
     st.mcp.restart(&name);
     Ok(())
 }
