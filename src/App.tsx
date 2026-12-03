@@ -90,8 +90,9 @@ export default function App() {
       </div>
     );
 
-  // Local providers (Ollama, custom endpoints) count as connected without a key.
-  const hasProvider = providers.some((p) => p.has_key) || ["ollama", "lmstudio", "custom"].includes(settings?.provider ?? "");
+  // Local providers (Ollama, vLLM, custom endpoints) count as connected without a key.
+  const current = providers.find((p) => p.id === settings?.provider);
+  const hasProvider = providers.some((p) => p.has_key) || (!!current?.url_setting && !current.needs_key);
   // A folder is optional: chats without one just can't touch files.
   if (!onboarded && !hasProvider) {
     return (

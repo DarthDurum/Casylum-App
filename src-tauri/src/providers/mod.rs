@@ -68,6 +68,24 @@ fn local(id: &str, name: &str, url_setting: &'static str, base_url: &str, key_ur
     ProviderInfo { needs_key: false, url_setting: Some(url_setting), local: true, ..p(id, name, Kind::OpenAi, base_url, key_url, models) }
 }
 
+/// A server the user runs (vLLM, llama.cpp, Jan…). Its address is kept in
+/// `provider_urls` and defaults to `base_url`.
+fn server(id: &str, name: &str, base_url: &str, docs: &str) -> ProviderInfo {
+    local(id, name, "provider_urls", base_url, docs, &[])
+}
+
+/// A hosted provider whose address includes the user's account, resource
+/// or workspace. `template` shows the shape, with the parts to fill in
+/// between angle brackets, and is never called as is.
+fn account(id: &str, name: &str, template: &str, key_url: &str) -> ProviderInfo {
+    ProviderInfo { url_setting: Some("provider_urls"), ..p(id, name, Kind::OpenAi, template, key_url, &[]) }
+}
+
+/// An address the user still has to fill in (it holds a `<placeholder>`).
+pub fn is_template(url: &str) -> bool {
+    url.contains('<')
+}
+
 /// A provider the user added in Settings.
 pub fn from_custom(c: &crate::settings::CustomProvider) -> ProviderInfo {
     let name = if c.name.trim().is_empty() { "Custom provider" } else { c.name.trim() };
@@ -102,13 +120,96 @@ pub fn catalog() -> Vec<ProviderInfo> {
         p("deepinfra", "DeepInfra", OpenAi, "https://api.deepinfra.com/v1/openai", "https://deepinfra.com/dash/api_keys", &["Qwen/Qwen3-Coder-480B-A35B-Instruct", "moonshotai/Kimi-K2-Instruct", "meta-llama/Llama-3.3-70B-Instruct"]),
         p("huggingface", "Hugging Face", OpenAi, "https://router.huggingface.co/v1", "https://huggingface.co/settings/tokens", &["openai/gpt-oss-120b", "Qwen/Qwen3-Coder-480B-A35B-Instruct", "deepseek-ai/DeepSeek-V3.1"]),
         p("sambanova", "SambaNova", OpenAi, "https://api.sambanova.ai/v1", "https://cloud.sambanova.ai/apis", &["DeepSeek-V3.1", "Meta-Llama-3.3-70B-Instruct", "gpt-oss-120b"]),
-        p("nebius", "Nebius AI Studio", OpenAi, "https://api.studio.nebius.com/v1", "https://studio.nebius.com/settings/api-keys", &["Qwen/Qwen3-Coder-480B-A35B-Instruct", "deepseek-ai/DeepSeek-V3", "openai/gpt-oss-120b"]),
+        p("nebius", "Nebius Token Factory", OpenAi, "https://api.tokenfactory.nebius.com/v1", "https://tokenfactory.nebius.com", &["Qwen/Qwen3-Coder-480B-A35B-Instruct", "deepseek-ai/DeepSeek-V3", "openai/gpt-oss-120b"]),
         p("novita", "Novita AI", OpenAi, "https://api.novita.ai/openai/v1", "https://novita.ai/settings/key-management", &["moonshotai/kimi-k2-instruct", "qwen/qwen3-coder-480b-a35b-instruct", "deepseek/deepseek-v3.1"]),
         p("moonshot", "Moonshot (Kimi)", OpenAi, "https://api.moonshot.ai/v1", "https://platform.moonshot.ai/console/api-keys", &["kimi-k2-turbo-preview", "kimi-k2-0905-preview", "kimi-latest"]),
         p("zai", "Z.ai (GLM)", OpenAi, "https://api.z.ai/api/paas/v4", "https://z.ai/manage-apikey/apikey-list", &["glm-4.6", "glm-4.5", "glm-4.5-air"]),
         p("qwen", "Alibaba Qwen", OpenAi, "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "https://modelstudio.console.alibabacloud.com/?tab=playground#/api-key", &["qwen3-coder-plus", "qwen3-max", "qwen-plus"]),
+        // Routers and gateways: one key, many model makers.
+        p("poe", "Poe", OpenAi, "https://api.poe.com/v1", "https://poe.com/api_key", &["Claude-Sonnet-4.5", "GPT-5", "Gemini-2.5-Pro"]),
+        p("vercel", "Vercel AI Gateway", OpenAi, "https://ai-gateway.vercel.sh/v1", "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai%2Fapi-keys", &["anthropic/claude-sonnet-4.5", "openai/gpt-5", "google/gemini-2.5-pro"]),
+        p("requesty", "Requesty", OpenAi, "https://router.requesty.ai/v1", "https://app.requesty.ai/api-keys", &[]),
+        p("helicone", "Helicone AI Gateway", OpenAi, "https://ai-gateway.helicone.ai/v1", "https://us.helicone.ai/settings/api-keys", &[]),
+        p("zenmux", "ZenMux", OpenAi, "https://zenmux.ai/api/v1", "https://zenmux.ai/settings/keys", &[]),
+        p("fastrouter", "FastRouter", OpenAi, "https://go.fastrouter.ai/api/v1", "https://fastrouter.ai", &[]),
+        p("llmgateway", "LLM Gateway", OpenAi, "https://api.llmgateway.io/v1", "https://llmgateway.io/dashboard", &[]),
+        p("kilo", "Kilo Gateway", OpenAi, "https://api.kilo.ai/api/gateway", "https://app.kilo.ai", &[]),
+        p("aihubmix", "AIHubMix", OpenAi, "https://aihubmix.com/v1", "https://aihubmix.com/token", &[]),
+        p("aimlapi", "AI/ML API", OpenAi, "https://api.aimlapi.com/v1", "https://aimlapi.com/app/keys", &[]),
+        p("302ai", "302.AI", OpenAi, "https://api.302.ai/v1", "https://dash.302.ai/apis/list", &[]),
+        p("cometapi", "CometAPI", OpenAi, "https://api.cometapi.com/v1", "https://api.cometapi.com/console/token", &[]),
+        p("nanogpt", "NanoGPT", OpenAi, "https://nano-gpt.com/api/v1", "https://nano-gpt.com/api", &[]),
+        p("vivgrid", "Vivgrid", OpenAi, "https://api.vivgrid.com/v1", "https://vivgrid.com", &[]),
+        p("submodel", "SubModel", OpenAi, "https://llm.submodel.ai/v1", "https://submodel.ai", &[]),
+        p("cortecs", "Cortecs", OpenAi, "https://api.cortecs.ai/v1", "https://cortecs.ai", &[]),
+        // Inference clouds for open models.
+        p("nvidia", "NVIDIA NIM", OpenAi, "https://integrate.api.nvidia.com/v1", "https://build.nvidia.com/settings/api-keys", &["moonshotai/kimi-k2-instruct", "qwen/qwen3-coder-480b-a35b-instruct", "openai/gpt-oss-120b"]),
+        p("hyperbolic", "Hyperbolic", OpenAi, "https://api.hyperbolic.xyz/v1", "https://app.hyperbolic.ai/settings", &[]),
+        p("featherless", "Featherless AI", OpenAi, "https://api.featherless.ai/v1", "https://featherless.ai/account/api-keys", &[]),
+        p("baseten", "Baseten", OpenAi, "https://inference.baseten.co/v1", "https://app.baseten.co/settings/api_keys", &[]),
+        p("friendli", "FriendliAI", OpenAi, "https://api.friendli.ai/serverless/v1", "https://friendli.ai/suite/setting/tokens", &[]),
+        p("chutes", "Chutes", OpenAi, "https://llm.chutes.ai/v1", "https://chutes.ai/app/api", &[]),
+        p("siliconflow", "SiliconFlow", OpenAi, "https://api.siliconflow.com/v1", "https://cloud.siliconflow.com/account/ak", &["deepseek-ai/DeepSeek-V3.1", "Qwen/Qwen3-Coder-480B-A35B-Instruct", "moonshotai/Kimi-K2-Instruct"]),
+        p("siliconflow-cn", "SiliconFlow (China)", OpenAi, "https://api.siliconflow.cn/v1", "https://cloud.siliconflow.cn/account/ak", &["deepseek-ai/DeepSeek-V3.1", "Qwen/Qwen3-Coder-480B-A35B-Instruct", "moonshotai/Kimi-K2-Instruct"]),
+        p("nscale", "Nscale", OpenAi, "https://inference.api.nscale.com/v1", "https://console.nscale.com", &[]),
+        p("parasail", "Parasail", OpenAi, "https://api.parasail.io/v1", "https://www.saas.parasail.io/keys", &[]),
+        p("crusoe", "Crusoe", OpenAi, "https://api.inference.crusoecloud.com/v1", "https://console.crusoecloud.com", &[]),
+        p("gmi", "GMI Cloud", OpenAi, "https://api.gmi-serving.com/v1", "https://console.gmicloud.ai", &[]),
+        p("coreweave", "CoreWeave (W&B Inference)", OpenAi, "https://api.inference.wandb.ai/v1", "https://wandb.ai/authorize", &[]),
+        p("inference-net", "Inference.net", OpenAi, "https://api.inference.net/v1", "https://inference.net/dashboard/api-keys", &[]),
+        p("ionet", "io.net Intelligence", OpenAi, "https://api.intelligence.io.solutions/api/v1", "https://ai.io.net/ai/api-keys", &[]),
+        p("synthetic", "Synthetic", OpenAi, "https://api.synthetic.new/openai/v1", "https://synthetic.new/user-settings/api", &[]),
+        p("nearai", "NEAR AI Cloud", OpenAi, "https://cloud-api.near.ai/v1", "https://cloud.near.ai", &[]),
+        p("publicai", "PublicAI", OpenAi, "https://api.publicai.co/v1", "https://platform.publicai.co", &[]),
+        p("clarifai", "Clarifai", OpenAi, "https://api.clarifai.com/v2/ext/openai/v1", "https://clarifai.com/settings/security", &[]),
+        p("venice", "Venice AI", OpenAi, "https://api.venice.ai/api/v1", "https://venice.ai/settings/api", &[]),
+        p("ollama-cloud", "Ollama Cloud", OpenAi, "https://ollama.com/v1", "https://ollama.com/settings/keys", &["gpt-oss:120b", "qwen3-coder:480b", "deepseek-v3.1:671b"]),
+        // Clouds.
+        p("digitalocean", "DigitalOcean Gradient", OpenAi, "https://inference.do-ai.run/v1", "https://cloud.digitalocean.com/gen-ai/model-access-keys", &[]),
+        p("scaleway", "Scaleway", OpenAi, "https://api.scaleway.ai/v1", "https://console.scaleway.com/iam/api-keys", &[]),
+        p("ovhcloud", "OVHcloud AI Endpoints", OpenAi, "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", "https://endpoints.ai.cloud.ovh.net", &[]),
+        p("vultr", "Vultr Inference", OpenAi, "https://api.vultrinference.com/v1", "https://my.vultr.com/inference/", &[]),
+        p("berget", "Berget AI", OpenAi, "https://api.berget.ai/v1", "https://berget.ai", &[]),
+        p("evroc", "evroc Think", OpenAi, "https://models.think.evroc.com/v1", "https://docs.evroc.com/products/think/think.html", &[]),
+        p("cloudferro", "CloudFerro Sherlock", OpenAi, "https://api-sherlock.cloudferro.com/openai/v1", "https://sherlock.cloudferro.com", &[]),
+        p("huawei-maas", "Huawei Cloud MaaS", OpenAi, "https://api-ap-southeast-1.modelarts-maas.com/openai/v1", "https://console-intl.huaweicloud.com/modelarts/", &[]),
+        account("cloudflare", "Cloudflare Workers AI", "https://api.cloudflare.com/client/v4/accounts/<account-id>/ai/v1", "https://dash.cloudflare.com/profile/api-tokens"),
+        account("databricks", "Databricks", "https://<workspace-host>/serving-endpoints", "https://docs.databricks.com/aws/en/dev-tools/auth/pat"),
+        // Model makers.
+        p("meta-llama", "Meta Llama API", OpenAi, "https://api.llama.com/compat/v1", "https://llama.developer.meta.com/api-keys", &["Llama-4-Maverick-17B-128E-Instruct-FP8", "Llama-4-Scout-17B-16E-Instruct-FP8", "Llama-3.3-70B-Instruct"]),
+        p("codestral", "Mistral Codestral", OpenAi, "https://codestral.mistral.ai/v1", "https://console.mistral.ai/codestral", &["codestral-latest"]),
+        p("minimax", "MiniMax", OpenAi, "https://api.minimax.io/v1", "https://platform.minimax.io/user-center/basic-information/interface-key", &["MiniMax-M2"]),
+        p("inception", "Inception (Mercury)", OpenAi, "https://api.inceptionlabs.ai/v1", "https://platform.inceptionlabs.ai/dashboard/api-keys", &["mercury-coder", "mercury"]),
+        p("reka", "Reka", OpenAi, "https://api.reka.ai/v1", "https://platform.reka.ai/apikeys", &[]),
+        p("upstage", "Upstage (Solar)", OpenAi, "https://api.upstage.ai/v1", "https://console.upstage.ai/api-keys", &["solar-pro2"]),
+        p("xiaomi", "Xiaomi MiMo", OpenAi, "https://api.xiaomimimo.com/v1", "https://platform.xiaomimimo.com", &[]),
+        p("v0", "v0 (Vercel)", OpenAi, "https://api.v0.dev/v1", "https://v0.dev/chat/settings/keys", &["v0-1.5-md"]),
+        p("zai-coding", "Z.ai Coding Plan", OpenAi, "https://api.z.ai/api/coding/paas/v4", "https://z.ai/manage-apikey/apikey-list", &["glm-4.6", "glm-4.5-air"]),
+        p("stepfun", "StepFun", OpenAi, "https://api.stepfun.ai/v1", "https://platform.stepfun.ai", &[]),
+        // China.
+        p("qwen-cn", "Alibaba Qwen (China)", OpenAi, "https://dashscope.aliyuncs.com/compatible-mode/v1", "https://bailian.console.aliyun.com/?tab=model#/api-key", &["qwen3-coder-plus", "qwen3-max", "qwen-plus"]),
+        p("moonshot-cn", "Moonshot (Kimi, China)", OpenAi, "https://api.moonshot.cn/v1", "https://platform.moonshot.cn/console/api-keys", &["kimi-k2-turbo-preview", "kimi-k2-0905-preview", "kimi-latest"]),
+        p("zhipu", "Zhipu AI (BigModel)", OpenAi, "https://open.bigmodel.cn/api/paas/v4", "https://open.bigmodel.cn/usercenter/apikeys", &["glm-4.6", "glm-4.5", "glm-4.5-air"]),
+        p("zhipu-coding", "Zhipu AI Coding Plan", OpenAi, "https://open.bigmodel.cn/api/coding/paas/v4", "https://open.bigmodel.cn/usercenter/apikeys", &["glm-4.6", "glm-4.5-air"]),
+        p("stepfun-cn", "StepFun (China)", OpenAi, "https://api.stepfun.com/v1", "https://platform.stepfun.com", &[]),
+        p("volcengine", "Volcengine Ark (Doubao)", OpenAi, "https://ark.cn-beijing.volces.com/api/v3", "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey", &[]),
+        p("qianfan", "Baidu Qianfan (ERNIE)", OpenAi, "https://qianfan.baidubce.com/v2", "https://console.bce.baidu.com/iam/#/iam/apikey/list", &[]),
+        p("modelscope", "ModelScope", OpenAi, "https://api-inference.modelscope.cn/v1", "https://modelscope.cn/my/myaccesstoken", &[]),
+        p("qiniu", "Qiniu AI", OpenAi, "https://api.qnaigc.com/v1", "https://portal.qiniu.com/ai-inference/api-key", &[]),
+        p("ant-ling", "Ant Ling (Bailing)", OpenAi, "https://api.ant-ling.com/v1", "https://developer.ant-ling.com", &[]),
         local("ollama", "Ollama (local)", "ollama_base_url", "http://localhost:11434/v1", "https://ollama.com/library", &["qwen3-coder", "llama3.3", "gpt-oss"]),
         local("lmstudio", "LM Studio (local)", "lmstudio_base_url", "http://localhost:1234/v1", "https://lmstudio.ai/docs/app/api", &[]),
+        server("vllm", "vLLM (local)", "http://localhost:8000/v1", "https://docs.vllm.ai/en/latest/serving/openai_compatible_server.html"),
+        server("sglang", "SGLang (local)", "http://localhost:30000/v1", "https://docs.sglang.ai"),
+        server("llamacpp", "llama.cpp server (local)", "http://localhost:8080/v1", "https://github.com/ggml-org/llama.cpp/tree/master/tools/server"),
+        server("jan", "Jan (local)", "http://localhost:1337/v1", "https://jan.ai/docs"),
+        server("localai", "LocalAI (local)", "http://localhost:8080/v1", "https://localai.io"),
+        server("docker-model-runner", "Docker Model Runner (local)", "http://localhost:12434/engines/v1", "https://docs.docker.com/ai/model-runner/"),
+        server("lemonade", "Lemonade (local)", "http://localhost:8000/api/v1", "https://lemonade-server.ai"),
+        server("koboldcpp", "KoboldCpp (local)", "http://localhost:5001/v1", "https://github.com/LostRuins/koboldcpp"),
+        server("textgen-webui", "Text Generation WebUI (local)", "http://localhost:5000/v1", "https://github.com/oobabooga/text-generation-webui"),
+        server("gpt4all", "GPT4All (local)", "http://localhost:4891/v1", "https://docs.gpt4all.io"),
+        ProviderInfo { local: false, ..server("litellm", "LiteLLM proxy", "http://localhost:4000/v1", "https://docs.litellm.ai/docs/simple_proxy") },
         ProviderInfo { local: false, ..local("custom", "Custom (OpenAI-compatible)", "custom_base_url", "", "", &[]) },
     ]
 }
@@ -129,9 +230,9 @@ pub fn info_in(id: &str, s: &crate::settings::Settings) -> Option<ProviderInfo> 
 /// can change, otherwise the built-in one.
 pub fn base_url(id: &str, s: &crate::settings::Settings) -> Option<String> {
     let p = info_in(id, s)?;
-    let set = p.url_setting.map(|f| s.base_url(f)).unwrap_or_default();
+    let set = p.url_setting.map(|f| s.base_url(id, f)).unwrap_or_default();
     let url = if set.trim().is_empty() { p.base_url.clone() } else { set.trim().to_string() };
-    (!url.is_empty()).then(|| url.trim_end_matches('/').to_string())
+    (!url.is_empty() && !is_template(&url)).then(|| url.trim_end_matches('/').to_string())
 }
 
 #[derive(Clone)]
@@ -164,6 +265,7 @@ pub async fn stream_turn(
                 .clone()
                 .filter(|b| !b.is_empty())
                 .or_else(|| (!p.base_url.is_empty()).then(|| p.base_url.clone()))
+                .filter(|b| !is_template(b))
                 .ok_or_else(|| anyhow!("Set a base URL for {} in Settings.", p.name))?;
             let key = if p.needs_key { Some(need_key()?) } else { key.clone() };
             // A provider without tool calling can still chat.
@@ -459,6 +561,36 @@ mod tests {
         assert!(matches!(&turn.content[0], Block::Text { text } if text == "hi"));
         assert!(rx.recv().unwrap().contains("reasoning_effort"));
         assert!(!rx.recv().unwrap().contains("reasoning_effort"));
+    }
+
+    #[test]
+    fn catalog_is_large_and_well_formed() {
+        let list = catalog();
+        assert!(list.len() > 100, "only {} providers", list.len());
+        let mut ids = std::collections::HashSet::new();
+        for p in &list {
+            assert!(ids.insert(p.id.clone()), "duplicate provider id {}", p.id);
+            assert_eq!(p.id, p.id.to_lowercase(), "{}", p.id);
+            if p.kind == Kind::OpenAi && p.id != "custom" {
+                let ok = p.base_url.starts_with("https://") || p.base_url.starts_with("http://localhost:");
+                assert!(ok, "{} has base URL {}", p.id, p.base_url);
+                assert!(!p.base_url.ends_with('/'), "{}", p.id);
+            }
+        }
+        assert!(ids.contains("poe"));
+    }
+
+    #[test]
+    fn per_provider_addresses() {
+        let mut s = crate::settings::Settings::default();
+        assert_eq!(base_url("vllm", &s).as_deref(), Some("http://localhost:8000/v1"));
+        // An address with a placeholder isn't called until the user fills it in.
+        assert_eq!(base_url("cloudflare", &s), None);
+        s.provider_urls.insert("vllm".into(), "http://gpu-box:8000/v1/".into());
+        s.provider_urls.insert("cloudflare".into(), "https://api.cloudflare.com/client/v4/accounts/abc/ai/v1".into());
+        assert_eq!(base_url("vllm", &s).as_deref(), Some("http://gpu-box:8000/v1"));
+        assert_eq!(base_url("cloudflare", &s).as_deref(), Some("https://api.cloudflare.com/client/v4/accounts/abc/ai/v1"));
+        assert_eq!(base_url("poe", &s).as_deref(), Some("https://api.poe.com/v1"));
     }
 
     #[test]

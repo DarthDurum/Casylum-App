@@ -2211,6 +2211,14 @@ body.dragging .panel-drag {
   max-height: 232px;
   overflow-y: auto;
 }
+.onboard-search {
+  flex: none;
+  margin-bottom: 8px;
+}
+.provider-grid > p {
+  grid-column: 1 / -1;
+  margin: 6px 2px;
+}
 .provider-pick {
   padding: 10px 8px;
   border-radius: 9px;

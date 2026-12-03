@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { ArrowRight, ExternalLink, FolderOpen, Lock } from "lucide-react";
+import { ArrowRight, ExternalLink, FolderOpen, Lock, Search } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "../lib/api";
 import { useStore } from "../store";
+import "./providers.css";
 
 /** First run: connect one provider, then optionally pick a folder. */
 export function Onboarding({ onDone }: { onDone: () => void }) {
@@ -15,7 +16,12 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const [key, setKey] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const settings = useStore((s) => s.settings);
-  const connected = providers.some((p) => p.has_key) || ["ollama", "lmstudio", "custom"].includes(settings?.provider ?? "");
+  const current = providers.find((x) => x.id === settings?.provider);
+  const connected = providers.some((p) => p.has_key) || (!!current?.url_setting && !current.needs_key);
+  const [filter, setFilter] = useState("");
+  const f = filter.trim().toLowerCase();
+  // Providers that work with just a key or a local server; ones that need an account address are set up in Settings.
+  const choices = providers.filter((x) => (!x.url_setting || x.local) && (!f || x.name.toLowerCase().includes(f) || x.id.includes(f)));
   const [step, setStep] = useState<1 | 2>(connected ? 2 : 1);
   const p = providers.find((x) => x.id === pid);
 
@@ -56,14 +62,17 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         {step === 1 && (
           <>
             <h3>Connect a model provider</h3>
+            <label className="pv-search onboard-search">
+              <Search size={14} />
+              <input placeholder={`Search ${providers.filter((x) => !x.url_setting || x.local).length} providers`} value={filter} onChange={(e) => setFilter(e.target.value)} />
+            </label>
             <div className="provider-grid">
-              {providers
-                .filter((x) => !x.url_setting || x.local)
-                .map((x) => (
-                  <button key={x.id} className={`provider-pick ${pid === x.id ? "on" : ""}`} onClick={() => setPid(x.id)}>
-                    {x.name}
-                  </button>
-                ))}
+              {choices.map((x) => (
+                <button key={x.id} className={`provider-pick ${pid === x.id ? "on" : ""}`} onClick={() => setPid(x.id)}>
+                  {x.name}
+                </button>
+              ))}
+              {!choices.length && <p className="muted small">No provider matches “{filter}”.</p>}
             </div>
             {p?.needs_key ? (
               <div className="key-row big">

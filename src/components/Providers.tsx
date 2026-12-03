@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { ArrowDown, ArrowLeft, ArrowUp, Check, ChevronRight, ExternalLink, KeyRound, Link2, Lock, Pencil, Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
-import { api, type CustomProvider, type Provider } from "../lib/api";
+import { api, type CustomProvider, type Provider, type Settings } from "../lib/api";
 import { modelLabel, type ModelInfo } from "../lib/models";
 import { customProviderId, forgetProvider, isModelEnabled, parseModelIds, setModelsEnabled } from "../lib/modelPrefs";
 import { useStore } from "../store";
@@ -327,24 +327,32 @@ function AvailableRow({ p, open, toggle }: { p: Provider; open: boolean; toggle:
   );
 }
 
-/** Key and, for local servers and the old custom entry, base URL. */
+/** The address the user set for a provider whose address can change. */
+function savedBaseUrl(settings: Settings, p: Provider): string {
+  if (p.url_setting === "provider_urls") return settings.provider_urls?.[p.id] ?? "";
+  return p.url_setting ? settings[p.url_setting] : "";
+}
+
+/** Key and, for local servers, account-specific endpoints and the old custom entry, base URL. */
 function ConnectionForm({ p, autoFocus, onSaved }: { p: Provider; autoFocus?: boolean; onSaved?: () => void }) {
   const refresh = useStore((s) => s.refreshProviders);
   const settings = useStore((s) => s.settings)!;
   const update = useStore((s) => s.updateSettings);
   const notify = useStore((s) => s.notify);
   const urlField = p.url_setting;
+  const savedUrl = savedBaseUrl(settings, p);
   const [key, setKey] = useState("");
-  const [url, setUrl] = useState(urlField ? settings[urlField] : "");
+  const [url, setUrl] = useState(savedUrl);
   const [busy, setBusy] = useState(false);
-  const dirty = !!key.trim() || (!!urlField && url.trim() !== settings[urlField]);
+  const dirty = !!key.trim() || (!!urlField && url.trim() !== savedUrl);
 
   const save = async () => {
     if (!dirty && !urlField) return;
     setBusy(true);
     try {
       if (key.trim()) await api.setApiKey(p.id, key.trim());
-      if (urlField) await update({ [urlField]: url.trim() });
+      if (urlField === "provider_urls") await update({ provider_urls: { ...settings.provider_urls, [p.id]: url.trim() } });
+      else if (urlField) await update({ [urlField]: url.trim() });
       setKey("");
       await refresh();
       const list = await useStore.getState().loadModels(p.id, true);
