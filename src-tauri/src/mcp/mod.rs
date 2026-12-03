@@ -4,6 +4,7 @@
 
 pub mod client;
 pub mod config;
+pub mod google;
 pub mod oauth;
 
 use crate::types::ToolSpec;
@@ -344,6 +345,37 @@ impl Manager {
             Transport::Sse { url, headers } => Transport::Sse { url: url.clone(), headers: add(headers) },
             other => other.clone(),
         }
+    }
+
+    /// Run a local server's own sign-in command (its command line plus
+    /// `extra`, for example `--login`), which opens the browser itself.
+    pub async fn run_login(&self, name: &str, extra: &[String]) -> anyhow::Result<()> {
+        let (cfg, logs) = {
+            let servers = self.servers.lock();
+            let s = servers.get(name).ok_or_else(|| anyhow::anyhow!("No server named {name}"))?;
+            (s.config.clone(), s.logs.clone())
+        };
+        let Transport::Stdio { command, args, env, cwd } = &cfg.transport else {
+            return Err(anyhow::anyhow!("{name} isn't a local server."));
+        };
+        let mut all = args.clone();
+        all.extend(extra.iter().cloned());
+        client::log(&logs, format!("$ {} {}", command, all.join(" ")));
+        let mut cmd = client::stdio_command(command, &all, env, cwd.as_deref());
+        cmd.stdin(std::process::Stdio::null());
+        let child = cmd.spawn().map_err(|e| anyhow::anyhow!("Couldn't start \"{command}\": {e}. Check that Node.js is installed."))?;
+        let out = tokio::time::timeout(Duration::from_secs(360), child.wait_with_output())
+            .await
+            .map_err(|_| anyhow::anyhow!("Sign-in timed out. Try again."))??;
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        for l in text.lines().filter(|l| !l.trim().is_empty()) {
+            client::log(&logs, l.to_string());
+        }
+        if !out.status.success() {
+            let tail: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).rev().take(3).collect();
+            return Err(anyhow::anyhow!("Sign-in didn't finish. {}", tail.into_iter().rev().collect::<Vec<_>>().join(" ")));
+        }
+        Ok(())
     }
 
     /// The URL of a remote server, for sign-in.

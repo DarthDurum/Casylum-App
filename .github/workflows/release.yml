@@ -140,6 +140,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Casylum's Google OAuth client (Desktop app) for "Sign in with Google"
+          # plugins like Gmail. Without it those plugins say sign-in isn't available.
+          CASYLUM_GOOGLE_CLIENT_ID: ${{ secrets.CASYLUM_GOOGLE_CLIENT_ID }}
+          CASYLUM_GOOGLE_CLIENT_SECRET: ${{ secrets.CASYLUM_GOOGLE_CLIENT_SECRET }}
         with:
           releaseId: ${{ needs.draft.outputs.release_id }}
           tagName: ${{ needs.draft.outputs.tag }}

@@ -167,6 +167,7 @@ export function installMock() {
               { name: "google_calendar_create_event", description: "Create a calendar event.", read_only: false },
             ] },
             { name: "notion", transport: "http", target: "https://mcp.notion.com/mcp", status: "error", error: "This server needs you to sign in.", server_name: null, server_version: null, auto_approve_all: false, tools: [], needs_auth: true, signed_in: false },
+            { name: "gmail", transport: "stdio", target: "npx -y @gongrzhe/server-gmail-autoauth-mcp", status: "error", error: "Error: OAuth keys file not found.", server_name: null, server_version: null, auto_approve_all: false, tools: [] },
             { name: "slack", transport: "stdio", target: "npx -y @zencoderai/slack-mcp-server", status: "disabled", error: null, server_name: null, server_version: null, auto_approve_all: false, tools: [] },
           ];
         case "mcp_config":
@@ -177,10 +178,13 @@ export function installMock() {
                 github: { type: "http", url: "https://api.githubcopilot.com/mcp/" },
                 zapier: { plugin: "zapier", type: "http", url: "https://mcp.zapier.com/api/mcp/mcp" },
                 notion: { plugin: "notion", type: "http", url: "https://mcp.notion.com/mcp" },
+                gmail: { plugin: "gmail", command: "npx", args: ["-y", "@gongrzhe/server-gmail-autoauth-mcp"] },
                 slack: { plugin: "slack", command: "npx", args: ["-y", "@zencoderai/slack-mcp-server"], env: { SLACK_BOT_TOKEN: "xoxb-1" }, disabled: true },
               },
             }),
           };
+        case "google_status":
+          return { available: true, signed_in: false };
         case "mcp_logs":
           return ["$ uvx mcp-server-postgres postgresql://localhost/shop", "Couldn't start"];
         case "skills_paths":

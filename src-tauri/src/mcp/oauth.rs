@@ -87,7 +87,7 @@ pub fn has_token(url: &str) -> bool {
     saved(url).is_some()
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -123,15 +123,17 @@ pub async fn refresh(http: &reqwest::Client, url: &str) -> Result<String> {
 }
 
 #[derive(Deserialize)]
-struct TokenResponse {
-    access_token: String,
+pub(crate) struct TokenResponse {
+    pub access_token: String,
     #[serde(default)]
-    refresh_token: Option<String>,
+    pub refresh_token: Option<String>,
     #[serde(default)]
-    expires_in: Option<u64>,
+    pub expires_in: Option<u64>,
+    #[serde(default)]
+    pub scope: Option<String>,
 }
 
-async fn token_request(http: &reqwest::Client, endpoint: &str, form: &[(&str, String)]) -> Result<TokenResponse> {
+pub(crate) async fn token_request(http: &reqwest::Client, endpoint: &str, form: &[(&str, String)]) -> Result<TokenResponse> {
     let resp = http.post(endpoint).header("Accept", "application/json").form(form).timeout(Duration::from_secs(30)).send().await?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
@@ -256,11 +258,11 @@ async fn discover(http: &reqwest::Client, server_url: &str) -> Result<Endpoints>
     })
 }
 
-fn b64(bytes: &[u8]) -> String {
+pub(crate) fn b64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
-fn random() -> String {
+pub(crate) fn random() -> String {
     format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
 }
 
@@ -268,14 +270,14 @@ const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Casylum</titl
 const FAIL_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Casylum</title><body style=\"font:15px system-ui;display:grid;place-items:center;height:90vh;background:#15161a;color:#e4e5ea\"><div style=\"text-align:center\"><h2>Sign-in didn't finish</h2><p>Go back to Casylum and try again.</p></div>";
 
 /// Wait for the browser to come back to `http://127.0.0.1:<port>/callback`.
-async fn wait_for_code(listener: tokio::net::TcpListener, state: &str) -> Result<String> {
+pub(crate) async fn wait_for_code(listener: tokio::net::TcpListener, path: &str, state: &str) -> Result<String> {
     loop {
         let (mut sock, _) = listener.accept().await?;
         let mut buf = vec![0u8; 8192];
         let n = sock.read(&mut buf).await.unwrap_or(0);
         let req = String::from_utf8_lossy(&buf[..n]);
         let target = req.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
-        if !target.starts_with("/callback") {
+        if target.split('?').next() != Some(path) {
             let _ = sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
             continue;
         }
@@ -343,7 +345,7 @@ pub async fn authorize(http: &reqwest::Client, server_url: &str, open: impl Fn(&
     let auth_url = Url::parse_with_params(&ep.authorize, &params).context("Invalid sign-in address.")?;
     open(auth_url.as_str())?;
 
-    let code = tokio::time::timeout(Duration::from_secs(300), wait_for_code(listener, &state)).await.map_err(|_| anyhow!("Sign-in timed out. Try again."))??;
+    let code = tokio::time::timeout(Duration::from_secs(300), wait_for_code(listener, "/callback", &state)).await.map_err(|_| anyhow!("Sign-in timed out. Try again."))??;
 
     let mut form = vec![
         ("grant_type", "authorization_code".to_string()),

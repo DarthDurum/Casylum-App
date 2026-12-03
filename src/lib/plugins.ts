@@ -24,6 +24,15 @@ export interface PluginField {
   help?: { label: string; url: string };
 }
 
+/** How a plugin signs in, so the user only ever clicks "Sign in":
+ * - mcp: a remote server with MCP OAuth (Casylum registers itself).
+ * - google: Casylum's own Google sign-in writes the server's credential files.
+ * - command: the local server's own login command opens the browser. */
+export type SignIn =
+  | { kind?: "mcp"; server: Record<string, unknown>; note?: string }
+  | { kind: "google"; scopes: string[]; note?: string }
+  | { kind: "command"; args: string[]; note?: string };
+
 export interface PluginPreset {
   id: string;
   name: string;
@@ -39,7 +48,7 @@ export interface PluginPreset {
   server: Record<string, unknown>;
   /** A remote server that signs in through the browser (MCP OAuth). The
    * fields are then only for the token fallback. */
-  signIn?: { server: Record<string, unknown>; note?: string };
+  signIn?: SignIn;
   fields: PluginField[];
   /** One-time steps outside Casylum, shown before installing. */
   setup?: string[];
@@ -83,14 +92,21 @@ export const PLUGINS: PluginPreset[] = [
     tint: "#ea4335",
     blurb: "Read, search, label and send Gmail messages from the chat.",
     can: ["Search and read email", "Send email and drafts, with attachments", "Manage labels and filters"],
-    server: { command: "npx", args: ["-y", "@gongrzhe/server-gmail-autoauth-mcp"] },
+    signIn: {
+      kind: "google",
+      scopes: ["https://www.googleapis.com/auth/gmail.modify", "https://www.googleapis.com/auth/gmail.settings.basic"],
+      note: "Your browser opens Google. Pick your account and allow Casylum to use Gmail.",
+    },
+    server: {
+      command: "npx",
+      args: ["-y", "@gongrzhe/server-gmail-autoauth-mcp"],
+      env: {
+        GMAIL_OAUTH_PATH: "${CASYLUM_DATA}/plugins/gmail/gcp-oauth.keys.json",
+        GMAIL_CREDENTIALS_PATH: "${CASYLUM_DATA}/plugins/gmail/credentials.json",
+      },
+    },
     fields: [],
-    setup: [
-      "In Google Cloud Console, enable the Gmail API and create an OAuth client ID (Desktop app) and download its JSON.",
-      "Rename it to gcp-oauth.keys.json and put it in the .gmail-mcp folder in your home folder.",
-      "Run this once in a terminal and sign in: npx @gongrzhe/server-gmail-autoauth-mcp auth",
-    ],
-    after: "Needs Node.js. Prefer something quicker? The Zapier plugin can send Gmail too, with no Google Cloud setup.",
+    after: "Needs Node.js.",
     docs: "https://github.com/GongRzhe/Gmail-MCP-Server",
     source: "@gongrzhe/server-gmail-autoauth-mcp",
   },
@@ -102,9 +118,10 @@ export const PLUGINS: PluginPreset[] = [
     tint: "#0f78d4",
     blurb: "Read and send Outlook and Microsoft 365 email with your Microsoft account.",
     can: ["Search and read mail", "Send mail and manage folders", "Works with personal and work accounts"],
+    signIn: { kind: "command", args: ["--login", "--auth-browser"], note: "Your browser opens Microsoft. Sign in with your Outlook, Hotmail or work account." },
     server: { command: "npx", args: ["-y", "@softeria/ms-365-mcp-server", "--preset", "mail"] },
     fields: [],
-    after: 'After it connects, ask the agent to "sign in to Outlook". It gives you a code to enter at microsoft.com/devicelogin. Needs Node.js.',
+    after: "Needs Node.js. The first sign-in can take a minute while it downloads.",
     docs: "https://github.com/Softeria/ms-365-mcp-server",
     source: "@softeria/ms-365-mcp-server",
   },
@@ -253,7 +270,10 @@ export type FieldValues = Record<string, string>;
 /** Build the mcp.json entry for a preset: the sign-in version, or the one
  * that takes the user's token. */
 export function buildServer(p: PluginPreset, values: FieldValues, useToken = !p.signIn): Record<string, unknown> {
-  if (p.signIn && !useToken) return { ...structuredClone(p.signIn.server), plugin: p.id };
+  if (p.signIn && !useToken) {
+    const base = p.signIn.kind === "google" || p.signIn.kind === "command" ? p.server : p.signIn.server;
+    return { ...structuredClone(base), plugin: p.id };
+  }
   const out = applyValues(p, structuredClone(p.server), values);
   if (p.signIn) out.pluginAuth = "token";
   return out;
@@ -261,6 +281,16 @@ export function buildServer(p: PluginPreset, values: FieldValues, useToken = !p.
 
 /** Whether an installed plugin uses its token fields (not browser sign-in). */
 export const usesToken = (p: PluginPreset, raw: Record<string, any>) => !p.signIn || raw.pluginAuth === "token";
+
+/** Run a plugin's sign-in, whatever kind it is. Opens the browser and
+ * resolves once the user has signed in. */
+export async function signInPlugin(p: PluginPreset, name: string) {
+  const s = p.signIn;
+  if (!s) return;
+  if (s.kind === "google") await api.googleSignIn(name, p.id, s.scopes);
+  else if (s.kind === "command") await api.mcpRunLogin(name, s.args);
+  else await api.mcpSignIn(name);
+}
 
 /** Put the user's values into an existing entry, keeping everything else in it. */
 export function applyValues(p: PluginPreset, base: Record<string, any>, values: FieldValues): Record<string, unknown> {
