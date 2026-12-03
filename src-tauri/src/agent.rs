@@ -301,7 +301,7 @@ pub async fn run_agent(app: AppHandle, state: Arc<AgentState>, http: reqwest::Cl
     let result = drive(&app, &state, &http, &mcp, &args, &run_id, &cancel).await;
     let (files_changed, err) = match result {
         Ok(n) => (n, None),
-        Err(e) => (0, Some(e.to_string())),
+        Err(e) => (0, Some(crate::net::describe(&e))),
     };
     if let Some(message) = err {
         emit(&app, AgentEvent::Error { session_id: sid.clone(), message });

@@ -264,7 +264,7 @@ impl Manager {
                     s.client = None;
                     s.tools.clear();
                     s.status = Status::Error;
-                    let mut msg = e.to_string();
+                    let mut msg = crate::net::describe(&e);
                     // The last stderr lines usually say what went wrong.
                     let tail: Vec<String> = logs.lock().iter().rev().take(4).cloned().collect::<Vec<_>>().into_iter().rev().collect();
                     if matches!(cfg.transport, Transport::Stdio { .. }) && !tail.is_empty() {

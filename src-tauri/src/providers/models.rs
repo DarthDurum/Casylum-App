@@ -93,7 +93,7 @@ pub async fn list(http: &reqwest::Client, provider: &str, key: Option<String>, b
         }
         res => {
             let error = Some(match res {
-                Err(e) => e.to_string(),
+                Err(e) => crate::net::describe(&e),
                 Ok(_) => "The provider returned no chat models.".into(),
             });
             match cached {
