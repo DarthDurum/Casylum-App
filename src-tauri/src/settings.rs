@@ -2,6 +2,7 @@
 //! API keys never live here: see `keys.rs`.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -32,6 +33,9 @@ pub struct Settings {
     pub ollama_base_url: String,
     pub custom_base_url: String,
     pub lmstudio_base_url: String,
+    /// Base URLs the user set for other providers whose address can change
+    /// (local servers, account-specific endpoints), by provider id.
+    pub provider_urls: BTreeMap<String, String>,
     pub recent_projects: Vec<String>,
     /// Skills switched off, as "<scope>:<name>".
     pub disabled_skills: Vec<String>,
@@ -68,6 +72,7 @@ impl Default for Settings {
             ollama_base_url: "http://localhost:11434/v1".into(),
             custom_base_url: String::new(),
             lmstudio_base_url: "http://localhost:1234/v1".into(),
+            provider_urls: BTreeMap::new(),
             recent_projects: vec![],
             disabled_skills: vec![],
             auto_update: true,
@@ -79,8 +84,10 @@ impl Default for Settings {
 
 impl Settings {
     /// A user-set base URL by its settings field name.
-    pub fn base_url(&self, field: &str) -> String {
+    /// The address the user set for provider `id`, stored in `field`.
+    pub fn base_url(&self, id: &str, field: &str) -> String {
         match field {
+            "provider_urls" => self.provider_urls.get(id).cloned().unwrap_or_default(),
             "ollama_base_url" => self.ollama_base_url.clone(),
             "lmstudio_base_url" => self.lmstudio_base_url.clone(),
             "custom_base_url" => self.custom_base_url.clone(),

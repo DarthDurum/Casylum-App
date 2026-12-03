@@ -470,7 +470,8 @@ mod tests {
     fn every_compatible_provider_has_a_base_url() {
         let s = crate::settings::Settings::default();
         for p in super::super::catalog() {
-            if p.kind == super::super::Kind::OpenAi && p.id != "custom" {
+            // "custom" and account-specific addresses are filled in by the user.
+            if p.kind == super::super::Kind::OpenAi && p.id != "custom" && !super::super::is_template(&p.base_url) {
                 let base = super::super::base_url(&p.id, &s).unwrap_or_default();
                 assert!(base.starts_with("http"), "{} has no base URL", p.id);
             }

@@ -40,6 +40,8 @@ export interface Settings {
   ollama_base_url: string;
   custom_base_url: string;
   lmstudio_base_url: string;
+  /** Addresses set for other providers whose address can change, by provider id. */
+  provider_urls?: Record<string, string>;
   recent_projects: string[];
   disabled_skills: string[];
   auto_update: boolean;
@@ -67,7 +69,7 @@ export interface Provider {
   /** Default API address for OpenAI-compatible providers. */
   base_url: string;
   /** Settings field with a user-set address, for local servers and custom endpoints. */
-  url_setting: "ollama_base_url" | "lmstudio_base_url" | "custom_base_url" | null;
+  url_setting: "ollama_base_url" | "lmstudio_base_url" | "custom_base_url" | "provider_urls" | null;
   /** Runs on this computer; works without a key. */
   local: boolean;
   /** Supports tool calling. Without it the model can chat but not edit files or run commands. */

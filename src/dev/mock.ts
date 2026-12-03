@@ -67,6 +67,7 @@ let settings: Settings = {
   palette: new URLSearchParams(location.search).get("palette") ?? "casylum",
   thinking: "high",
   ollama_base_url: "http://localhost:11434/v1",
+  provider_urls: {},
   custom_base_url: "",
   lmstudio_base_url: "http://localhost:1234/v1",
   recent_projects: ["/Users/you/code/shopfront"],
@@ -112,6 +113,9 @@ export function installMock() {
             { id: "ollama", name: "Ollama (local)", needs_key: false, models: ["qwen3-coder"], key_url: "", base_url: "http://localhost:11434/v1", url_setting: "ollama_base_url", local: true, tools: true, has_key: false, key_hint: null, key_hints: [] },
             { id: "mistral", name: "Mistral", needs_key: true, models: ["mistral-large-latest"], key_url: "https://console.mistral.ai/api-keys", base_url: "https://api.mistral.ai/v1", url_setting: null, local: false, tools: true, has_key: false, key_hint: null, key_hints: [] },
             { id: "deepseek", name: "DeepSeek", needs_key: true, models: ["deepseek-chat"], key_url: "https://platform.deepseek.com/api_keys", base_url: "https://api.deepseek.com/v1", url_setting: null, local: false, tools: true, has_key: false, key_hint: null, key_hints: [] },
+            { id: "poe", name: "Poe", needs_key: true, models: ["Claude-Sonnet-4.5", "GPT-5"], key_url: "https://poe.com/api_key", base_url: "https://api.poe.com/v1", url_setting: null, local: false, tools: true, has_key: false, key_hint: null, key_hints: [] },
+            { id: "vllm", name: "vLLM (local)", needs_key: false, models: [], key_url: "", base_url: "http://localhost:8000/v1", url_setting: "provider_urls", local: true, tools: true, has_key: false, key_hint: null, key_hints: [] },
+            { id: "cloudflare", name: "Cloudflare Workers AI", needs_key: true, models: [], key_url: "", base_url: "https://api.cloudflare.com/client/v4/accounts/<account-id>/ai/v1", url_setting: "provider_urls", local: false, tools: true, has_key: false, key_hint: null, key_hints: [] },
             { id: "custom", name: "Custom (OpenAI-compatible)", needs_key: false, models: [], key_url: "", base_url: "", url_setting: "custom_base_url", local: false, tools: true, has_key: false, key_hint: null, key_hints: [] },
             ...settings.custom_providers.map((c) => ({ id: c.id, name: c.name, needs_key: false, models: c.models, key_url: "", base_url: c.base_url, url_setting: null, local: false, tools: true, custom: true, has_key: false, key_hint: null, key_hints: [] })),
           ].map((p) => ({ custom: false, ...p }));
