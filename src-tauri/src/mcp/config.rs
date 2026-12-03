@@ -237,6 +237,27 @@ pub fn put_server(name: &str, server: Value, previous: Option<&str>) -> Result<(
     save_value(&root)
 }
 
+/// Zapier plugins installed by 0.2.84 to 0.2.87 point sign-in at
+/// /api/mcp/mcp, which only takes Zapier's own server-URL tokens. OAuth
+/// sign-in belongs to /api/v1/connect. Move those entries over once.
+pub fn migrate_plugins() {
+    let Ok(mut root) = load_value() else { return };
+    let mut changed = false;
+    if let Some(servers) = root["mcpServers"].as_object_mut() {
+        for s in servers.values_mut() {
+            let Some(o) = s.as_object_mut() else { continue };
+            let is_zapier_sign_in = o.get("plugin").and_then(|p| p.as_str()) == Some("zapier") && o.get("pluginAuth").is_none();
+            if is_zapier_sign_in && o.get("url").and_then(|u| u.as_str()) == Some("https://mcp.zapier.com/api/mcp/mcp") {
+                o.insert("url".into(), json!("https://mcp.zapier.com/api/v1/connect"));
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        let _ = save_value(&root);
+    }
+}
+
 pub fn remove_server(name: &str) -> Result<()> {
     let mut root = load_value()?;
     root["mcpServers"].as_object_mut().expect("normalised").remove(name);

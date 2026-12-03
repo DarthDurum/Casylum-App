@@ -68,7 +68,7 @@ export const PLUGINS: PluginPreset[] = [
     tint: "#ff6a3d",
     blurb: "Send email, post to Slack, add calendar events and run actions in 8,000+ apps through your Zapier account.",
     can: ["Send and draft email through Gmail or Outlook", "Create calendar events, sheets rows, tasks and more", "Only the actions you enable on mcp.zapier.com"],
-    signIn: { server: { type: "http", url: "https://mcp.zapier.com/api/mcp/mcp" }, note: "Your browser opens Zapier. Sign in and allow Casylum, then choose the apps and actions it may use on mcp.zapier.com." },
+    signIn: { server: { type: "http", url: "https://mcp.zapier.com/api/v1/connect" }, note: "Your browser opens Zapier. Sign in and allow Casylum, then choose the apps and actions it may use on mcp.zapier.com." },
     server: { type: "http", url: "" },
     fields: [
       {
