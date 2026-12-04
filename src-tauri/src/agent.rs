@@ -399,6 +399,11 @@ async fn drive(
         _ = mcp.wait_ready(std::time::Duration::from_secs(15)) => {}
         _ = cancel.cancelled() => {}
     }
+    // Prices for the usage meter: loaded from disk, refreshed once a day.
+    {
+        let http = http.clone();
+        tauri::async_runtime::spawn(async move { crate::pricing::ensure(&http).await });
+    }
     let mut checkpoint: Checkpoint = HashMap::new();
     let mut always: HashSet<String> = HashSet::new();
 
@@ -487,14 +492,12 @@ async fn drive(
         };
 
         let mut turn = turn;
-        {
-            let u = &turn.usage;
-            let fresh = u.input_tokens.saturating_sub(u.cached_tokens + u.cache_write_tokens);
-            // Priced only where the bill follows Anthropic's list prices.
-            let anthropic_api = crate::providers::info_in(&args.provider, &settings).map(|p| p.kind == crate::providers::Kind::Anthropic).unwrap_or(false);
-            if anthropic_api {
-                turn.usage.cost_usd = crate::pricing::cost(&args.model, fresh, u.cache_write_tokens, u.cached_tokens, u.output_tokens);
+        match crate::pricing::cost(&args.provider, &args.model, &turn.usage) {
+            Some((usd, peak)) => {
+                turn.usage.cost_usd = usd;
+                turn.usage.peak_turns = u32::from(peak);
             }
+            None => turn.usage.unpriced = true,
         }
         session.usage.add(&args.model, &turn.usage);
         // The next request carries this one's prompt plus its reply.

@@ -156,6 +156,10 @@ pub async fn stream(
     if !matches!(req.provider, "mistral" | "cohere") {
         body["stream_options"] = json!({"include_usage": true});
     }
+    // OpenRouter reports what the request cost; Casylum shows that instead of an estimate.
+    if req.provider == "openrouter" {
+        body["usage"] = json!({"include": true});
+    }
     if !tools.is_empty() {
         body["tools"] = json!(tools);
     }
@@ -223,6 +227,13 @@ pub async fn stream(
         if let Some(u) = v.get("usage").filter(|u| !u.is_null()) {
             usage.input_tokens = u["prompt_tokens"].as_u64().unwrap_or(usage.input_tokens);
             usage.output_tokens = u["completion_tokens"].as_u64().unwrap_or(usage.output_tokens);
+            // Cached prompt tokens: OpenAI-style details, or DeepSeek's cache hits.
+            if let Some(c) = u.pointer("/prompt_tokens_details/cached_tokens").and_then(|c| c.as_u64()).or_else(|| u["prompt_cache_hit_tokens"].as_u64()) {
+                usage.cached_tokens = c;
+            }
+            if let Some(c) = u["cost"].as_f64().filter(|c| *c > 0.0) {
+                usage.cost_usd = c;
+            }
         }
         let Some(choice) = v["choices"].get(0) else { continue };
         let d = &choice["delta"];

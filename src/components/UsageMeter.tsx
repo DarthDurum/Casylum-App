@@ -44,6 +44,8 @@ export function UsageMeter({ usage }: { usage: Usage }) {
   const win = usage.context_window ?? 0;
   const pct = win > 0 && ctx > 0 ? Math.max(1, Math.round((ctx / win) * 100)) : null;
   const cost = usage.cost_usd ?? 0;
+  const unpriced = !!usage.unpriced;
+  const peak = usage.peak_turns ?? 0;
   const cached = usage.cached_tokens ?? 0;
   const models = Object.entries(usage.by_model ?? {});
   const long = settings?.long_context ?? "off";
@@ -58,8 +60,13 @@ export function UsageMeter({ usage }: { usage: Usage }) {
             <span>{pct}%</span>
           </>
         )}
-        {cost > 0 && <span className="usage-cost">{money(cost)}</span>}
-        {pct === null && cost === 0 && (
+        {(cost > 0 || !unpriced) && (
+          <span className="usage-cost">
+            {money(cost)}
+            {unpriced && cost > 0 ? "+" : ""}
+          </span>
+        )}
+        {pct === null && cost === 0 && unpriced && (
           <span>
             {formatTokens(usage.input_tokens)} in / {formatTokens(usage.output_tokens)} out
           </span>
@@ -94,8 +101,14 @@ export function UsageMeter({ usage }: { usage: Usage }) {
           <div className="up-head">This chat</div>
           <div className="up-row">
             <span>Cost</span>
-            <b>{cost > 0 ? money(cost) : "not priced"}</b>
+            <b>{cost > 0 || !unpriced ? `${money(cost)}${unpriced ? " +" : ""}` : "price unknown"}</b>
           </div>
+          {unpriced && <div className="up-note muted">Some requests used a model without a known price; they aren't in this total.</div>}
+          {peak > 0 && (
+            <div className="up-note muted">
+              {peak} {peak === 1 ? "request was" : "requests were"} billed at peak-hour prices.
+            </div>
+          )}
           <div className="up-row">
             <span>Input</span>
             <b>{formatTokens(usage.input_tokens)}</b>
@@ -118,7 +131,7 @@ export function UsageMeter({ usage }: { usage: Usage }) {
                 <div className="up-model" key={m}>
                   <div className="up-row">
                     <span className="up-name">{m}</span>
-                    <b>{u.cost_usd > 0 ? money(u.cost_usd) : ""}</b>
+                    <b>{u.unpriced && u.cost_usd === 0 ? "price unknown" : money(u.cost_usd)}</b>
                   </div>
                   <div className="up-row sub">
                     <span>
@@ -130,7 +143,10 @@ export function UsageMeter({ usage }: { usage: Usage }) {
               ))}
             </>
           )}
-          <div className="up-note muted">Costs are estimates from Anthropic's list prices for Claude models. Other providers show tokens only.</div>
+          <div className="up-note muted">
+            Costs are estimates from each provider's list prices (models.dev, updated daily), including cache prices, long-context tiers and peak hours.
+            OpenRouter's own reported cost is used when it sends one.
+          </div>
         </div>
       )}
     </div>
