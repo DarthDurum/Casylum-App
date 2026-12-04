@@ -282,7 +282,9 @@ fn parse_compatible(v: &Value) -> Vec<ModelInfo> {
             let typed_chat = s(m, "type").map_or(true, |t| matches!(t, "chat" | "language" | "code" | "llm" | "model" | "vlm"));
             // Abacus: "text_generation" vs image/audio/classification.
             let kind_chat = s(m, "model_type").map_or(true, |t| matches!(t, "text_generation" | "chat" | "llm" | "text"));
-            let text_out = m["output_modalities"].as_array().map_or(true, |a| a.iter().any(|x| x == "text"));
+            // Top level (Together) or under `architecture` (Poe, OpenRouter-style).
+            let modalities = m["output_modalities"].as_array().or_else(|| m["architecture"]["output_modalities"].as_array());
+            let text_out = modalities.map_or(true, |a| a.iter().any(|x| x == "text"));
             let ok = !non_chat(id)
                 && typed_chat
                 && kind_chat
@@ -333,6 +335,17 @@ fn parse_cohere(v: &Value) -> Vec<ModelInfo> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn compatible_drops_models_without_text_output_under_architecture() {
+        let v = json!({"data": [
+            {"id": "claude-opus-4.8", "created": 2, "architecture": {"output_modalities": ["text"]}},
+            {"id": "nano-banana-2", "created": 3, "architecture": {"output_modalities": ["image"]}},
+            {"id": "veo-3", "created": 1, "architecture": {"output_modalities": ["video"]}}
+        ]});
+        let ids: Vec<String> = parse_compatible(&v).into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, vec!["claude-opus-4.8"]);
+    }
 
     #[test]
     fn anthropic_uses_display_names() {
