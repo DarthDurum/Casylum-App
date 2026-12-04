@@ -174,7 +174,7 @@ export function PluginCatalog() {
               <div className="pl-box-title">Signs in with your {p.name} account</div>
               <p className="muted small pl-box-text">
                 {blocked
-                  ? `${p.name} sign-in isn't in this version of Casylum yet. To send ${p.name} email now, install Zapier and sign in there.`
+                  ? `${p.name} sign-in isn't in this version of Casylum yet. To send ${p.name} email now, install "Gmail (app password)" from the catalog instead.`
                   : busy === "signin"
                     ? "Finish signing in in your browser. This page updates when you're done."
                     : (p.signIn!.note ?? `Your browser opens ${p.name}. Sign in and allow Casylum.`)}
