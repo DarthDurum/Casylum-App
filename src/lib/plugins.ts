@@ -4,7 +4,7 @@
 // same MCP machinery the MCP servers tab uses.
 import { useEffect, useState } from "react";
 import type { LucideIcon } from "lucide-react";
-import { BookOpen, FileText, Github, Globe, Inbox, Layers, Mail, MessageSquare, SquareKanban, Zap } from "lucide-react";
+import { AtSign, BookOpen, FileText, Github, Globe, Inbox, Layers, Mail, MessageSquare, SquareKanban, Zap } from "lucide-react";
 import { api, type McpServer } from "./api";
 import { useStore } from "../store";
 
@@ -22,6 +22,8 @@ export interface PluginField {
   optional?: boolean;
   /** Where to get the value. */
   help?: { label: string; url: string };
+  /** Drop all spaces, e.g. a Gmail app password shown as "abcd efgh ijkl mnop". */
+  compact?: boolean;
 }
 
 /** How a plugin signs in, so the user only ever clicks "Sign in":
@@ -109,6 +111,35 @@ export const PLUGINS: PluginPreset[] = [
     after: "Needs Node.js.",
     docs: "https://github.com/GongRzhe/Gmail-MCP-Server",
     source: "@gongrzhe/server-gmail-autoauth-mcp",
+  },
+  {
+    id: "email",
+    name: "Gmail (app password)",
+    category: "Email",
+    icon: AtSign,
+    tint: "#d93025",
+    blurb: "Send and read Gmail with an app password, PDFs and other attachments included. Also works with iCloud, Yahoo and most other mailboxes.",
+    can: ["Send email with files from your computer attached, like PDFs", "Search, read, reply and forward", "Move, flag and organize messages"],
+    server: { command: "npx", args: ["-y", "@gnidreve/classic-imap-smtp-mcp"] },
+    fields: [
+      { key: "user", label: "Email address", target: { env: "CLASSIC_USERNAME" }, placeholder: "you@gmail.com" },
+      {
+        key: "pass",
+        label: "App password",
+        target: { env: "CLASSIC_PASSWORD" },
+        placeholder: "abcd efgh ijkl mnop",
+        secret: true,
+        compact: true,
+        help: { label: "Create a Gmail app password", url: "https://myaccount.google.com/apppasswords" },
+      },
+    ],
+    setup: [
+      "Gmail needs 2-Step Verification turned on in your Google account.",
+      "Open myaccount.google.com/apppasswords, make an app password named Casylum, and paste the 16 letters below.",
+    ],
+    after: "Needs Node.js. Ask the agent to attach a file by its path on your computer.",
+    docs: "https://github.com/Gnidreve/classic-imap-smtp-mcp",
+    source: "@gnidreve/classic-imap-smtp-mcp",
   },
   {
     id: "outlook",
@@ -298,7 +329,8 @@ export function applyValues(p: PluginPreset, base: Record<string, any>, values: 
   if (out.env) out.env = { ...out.env };
   if (out.headers) out.headers = { ...out.headers };
   for (const f of p.fields) {
-    const v = (values[f.key] ?? "").trim();
+    const raw = values[f.key] ?? "";
+    const v = f.compact ? raw.replace(/\s+/g, "") : raw.trim();
     const t = f.target;
     if ("env" in t) {
       if (v) out.env = { ...(out.env ?? {}), [t.env]: v };
