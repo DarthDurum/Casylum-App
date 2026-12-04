@@ -412,6 +412,10 @@ async fn run_command(input: &Value, ctx: &ToolCtx<'_>) -> Result<ToolOutput> {
     let mut c = if cfg!(windows) {
         let mut c = tokio::process::Command::new("cmd");
         c.arg("/C").arg(cmd);
+        // Without this every command the agent runs flashes a console
+        // window on screen, since the app itself has none to share.
+        #[cfg(windows)]
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         c
     } else {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
