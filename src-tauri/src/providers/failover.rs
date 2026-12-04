@@ -247,7 +247,7 @@ mod tests {
     }
 
     fn req<'a>(provider: &'a str, base: String, msgs: &'a [Message], tools: &'a [ToolSpec]) -> TurnRequest<'a> {
-        TurnRequest { provider, model: "m", system: "sys", messages: msgs, tools, api_key: None, base_url: Some(base), thinking: "off" }
+        TurnRequest { provider, model: "m", system: "sys", messages: msgs, tools, api_key: None, base_url: Some(base), thinking: "off", session_id: "", saving: Default::default() }
     }
 
     const OK: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";

@@ -73,6 +73,10 @@ let settings: Settings = {
   recent_projects: ["/Users/you/code/shopfront"],
   disabled_skills: [],
   auto_update: true,
+  prompt_cache: true,
+  cache_keepalive_min: 15,
+  long_context: "off",
+  long_context_at: 150000,
   disabled_models: ["anthropic:claude-haiku-5-5"],
   custom_providers: [{ id: "custom-work-gateway-x1y2", name: "Work gateway", base_url: "https://llm.internal.example.com/v1", models: [] }],
 };
@@ -145,7 +149,7 @@ export function installMock() {
             { id: "s3", project: settings.recent_projects[0], title: "Add dark mode to settings page", updated_at: Date.now() - 86_400_000 * 2, model: "gpt-5" },
           ];
         case "load_session":
-          return { id: args.id, project: settings.recent_projects[0], title: "", created_at: 0, updated_at: 0, provider: "anthropic", model: "claude-opus-5-5", messages: args.id === "s1" ? messages : [], runs: [], usage: { input_tokens: 48210, output_tokens: 3120 } };
+          return { id: args.id, project: settings.recent_projects[0], title: "", created_at: 0, updated_at: 0, provider: "anthropic", model: "claude-opus-5-5", messages: args.id === "s1" ? messages : [], runs: [], usage: { input_tokens: 48210, output_tokens: 3120, cached_tokens: 41000, cost_usd: 0.31, context_tokens: 182400, context_window: 1000000, by_model: { "claude-fable-5-2": { input_tokens: 40210, output_tokens: 2620, cached_tokens: 36000, cost_usd: 0.27 }, "claude-opus-5-5": { input_tokens: 8000, output_tokens: 500, cached_tokens: 5000, cost_usd: 0.04 } } } };
         case "skills_list":
           return [
             { name: "release-notes", description: "Write release notes from merged changes", scope: "project", dir: "/x/.casylum/skills/release-notes", enabled: true },

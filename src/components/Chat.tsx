@@ -3,13 +3,14 @@ import { Brain, Check, ChevronDown, Copy, FolderOpen, PanelRight, Paperclip, Pen
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Attachment, Message } from "../lib/api";
 import { basename } from "../lib/api";
-import { resultIndex, formatTokens, type ToolUse } from "../lib/steps";
+import { resultIndex, type ToolUse } from "../lib/steps";
 import { hasReply, promptParts, replyText, turns, type Turn } from "../lib/turns";
 import { AttachmentRow, readPaths, SentAttachments } from "./Attachments";
 import { useChat, useStore } from "../store";
 import { Markdown } from "./Markdown";
 import { StepCard } from "./StepCard";
 import { Composer } from "./Composer";
+import { UsageMeter } from "./UsageMeter";
 
 export function Chat() {
   const project = useStore((s) => s.project);
@@ -30,11 +31,7 @@ export function Chat() {
           <span className="title-text">{sessionId ? title : "New chat"}</span>
         </div>
         <div className="head-right">
-          {chat.usage.input_tokens + chat.usage.output_tokens > 0 && (
-            <span className="usage" title="Tokens used in this chat (input / output)">
-              {formatTokens(chat.usage.input_tokens)} in / {formatTokens(chat.usage.output_tokens)} out
-            </span>
-          )}
+          <UsageMeter usage={chat.usage} />
           <button className={`icon-btn ${panelOpen ? "on" : ""}`} onClick={togglePanel} title="Toggle side panel (Ctrl+\)">
             <PanelRight size={16} />
           </button>
@@ -496,6 +493,10 @@ function MessageView({ message, results }: { message: Message; results: ReturnTy
             <Markdown text={g.block.text} />
           ) : g.block.type === "thinking" ? (
             <Thinking text={g.block.thinking} />
+          ) : g.block.type === "compaction" ? (
+            <div className="compaction-note" title={g.block.content}>
+              Earlier messages were summarized to save tokens. Hover to read the summary.
+            </div>
           ) : null}
         </Fragment>
       ))}

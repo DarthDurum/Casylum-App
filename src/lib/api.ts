@@ -12,7 +12,9 @@ export type Block =
   | { type: "tool_use"; id: string; name: string; input: any; provider_meta?: any }
   | { type: "tool_result"; tool_use_id: string; content: string; is_error: boolean; meta?: any }
   | { type: "image"; name: string; media_type: string; data: string }
-  | { type: "file"; name: string; text: string };
+  | { type: "file"; name: string; text: string }
+  /** Server-written summary of the turns before it (Claude compaction). */
+  | { type: "compaction"; content: string };
 
 /** Something the user attached to a message: an image or a text file. */
 export type Attachment = Extract<Block, { type: "image" | "file" }>;
@@ -49,7 +51,17 @@ export interface Settings {
   disabled_models: string[];
   /** OpenAI-compatible endpoints the user added and named. */
   custom_providers: CustomProvider[];
+  /** Token saving (Claude models): cache the whole conversation. */
+  prompt_cache: boolean;
+  /** Minutes to keep a chat's cache warm after a reply; 0 is off. */
+  cache_keepalive_min: number;
+  /** What to do when a chat grows long. */
+  long_context: LongContextMode;
+  /** Input tokens at which `long_context` kicks in. */
+  long_context_at: number;
 }
+
+export type LongContextMode = "off" | "clear_tools" | "compact";
 
 /** A provider the user added. Its key is in the keychain under `id`. */
 export interface CustomProvider {
@@ -85,6 +97,16 @@ export interface Provider {
 export interface Usage {
   input_tokens: number;
   output_tokens: number;
+  /** Part of input_tokens read from the prompt cache. */
+  cached_tokens?: number;
+  cache_write_tokens?: number;
+  /** Estimated cost in USD (Claude models only). */
+  cost_usd?: number;
+  /** Chat totals: tokens the model reads next, and its context window (0 = unknown). */
+  context_tokens?: number;
+  context_window?: number;
+  /** Chat totals per model. */
+  by_model?: Record<string, { input_tokens: number; output_tokens: number; cached_tokens: number; cost_usd: number }>;
 }
 
 export interface SessionSummary {
