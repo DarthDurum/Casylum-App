@@ -128,6 +128,12 @@ pub struct Usage {
     /// Chat totals only: the same counts for each model used in the chat.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub by_model: std::collections::BTreeMap<String, ModelUsage>,
+    /// Some requests had no known price, so `cost_usd` leaves them out.
+    #[serde(default)]
+    pub unpriced: bool,
+    /// Requests billed with a time-of-day surcharge (peak hours).
+    #[serde(default)]
+    pub peak_turns: u32,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -138,6 +144,8 @@ pub struct ModelUsage {
     pub cached_tokens: u64,
     #[serde(default)]
     pub cost_usd: f64,
+    #[serde(default)]
+    pub unpriced: bool,
 }
 
 impl Usage {
@@ -148,11 +156,14 @@ impl Usage {
         self.cached_tokens += t.cached_tokens;
         self.cache_write_tokens += t.cache_write_tokens;
         self.cost_usd += t.cost_usd;
+        self.unpriced |= t.unpriced;
+        self.peak_turns += t.peak_turns;
         let m = self.by_model.entry(model.to_string()).or_default();
         m.input_tokens += t.input_tokens;
         m.output_tokens += t.output_tokens;
         m.cached_tokens += t.cached_tokens;
         m.cost_usd += t.cost_usd;
+        m.unpriced |= t.unpriced;
     }
 }
 

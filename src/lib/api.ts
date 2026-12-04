@@ -106,7 +106,11 @@ export interface Usage {
   context_tokens?: number;
   context_window?: number;
   /** Chat totals per model. */
-  by_model?: Record<string, { input_tokens: number; output_tokens: number; cached_tokens: number; cost_usd: number }>;
+  by_model?: Record<string, { input_tokens: number; output_tokens: number; cached_tokens: number; cost_usd: number; unpriced?: boolean }>;
+  /** Some requests had no known price; cost_usd leaves them out. */
+  unpriced?: boolean;
+  /** Requests billed with a time-of-day surcharge (peak hours). */
+  peak_turns?: number;
 }
 
 export interface SessionSummary {

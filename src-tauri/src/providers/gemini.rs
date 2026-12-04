@@ -194,6 +194,7 @@ pub async fn stream(
         if let Some(u) = v.get("usageMetadata") {
             usage.input_tokens = u["promptTokenCount"].as_u64().unwrap_or(usage.input_tokens);
             usage.output_tokens = u["candidatesTokenCount"].as_u64().unwrap_or(0) + u["thoughtsTokenCount"].as_u64().unwrap_or(0);
+            usage.cached_tokens = u["cachedContentTokenCount"].as_u64().unwrap_or(usage.cached_tokens);
         }
         let Some(cand) = v["candidates"].get(0) else { continue };
         if let Some(f) = cand["finishReason"].as_str() {
