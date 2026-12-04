@@ -197,6 +197,8 @@ export function installMock() {
           return ["$ uvx mcp-server-postgres postgresql://localhost/shop", "Couldn't start"];
         case "skills_paths":
           return { global: "~/.casylum/skills", project: "shopfront/.casylum/skills" };
+        case "skill_import_files":
+          return { imported: [{ name: "code-review-notes", dir: "~/.casylum/skills/code-review-notes", replaced: false }], errors: [] };
         case "skill_read":
           return "---\nname: release-notes\ndescription: Write release notes from merged changes\n---\n\n# Release notes\n\n1. Read the git log since the last tag.\n2. Group changes by area.\n";
         case "fs_list":

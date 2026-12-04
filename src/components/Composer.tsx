@@ -48,6 +48,8 @@ export function Composer() {
     try {
       void getCurrentWebview()
         .onDragDropEvent((e) => {
+          // Settings and other dialogs handle their own drops.
+          if (useStore.getState().modal) return setDropping(false);
           const p = e.payload;
           if (p.type === "enter" || p.type === "over") setDropping(true);
           else if (p.type === "leave") setDropping(false);

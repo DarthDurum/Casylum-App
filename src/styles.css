@@ -1905,6 +1905,7 @@ body.dragging .panel-drag {
   color: var(--text);
 }
 .settings-main {
+  position: relative;
   flex: 1;
   overflow-y: auto;
   padding: 18px 22px;
@@ -2785,6 +2786,20 @@ body.dragging .panel-drag {
 .pane-actions {
   display: flex;
   gap: 6px;
+}
+.skill-drop {
+  position: absolute;
+  inset: 12px;
+  border: 1.5px dashed var(--accent);
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--accent-soft) 80%, var(--surface));
+  color: var(--accent);
+  font-size: 13.5px;
+  font-weight: 600;
+  z-index: 5;
+  pointer-events: none;
 }
 .scope-menu {
   right: auto;
