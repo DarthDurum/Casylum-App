@@ -243,6 +243,145 @@ pub fn import_zip(zip_path: &str, scope: &str, project_root: Option<&str>) -> Re
     Ok(out)
 }
 
+const MAX_MD_BYTES: u64 = 1024 * 1024;
+
+/// Text for a description when the file has none: the first line of prose,
+/// else the first heading.
+fn guess_description(body: &str) -> String {
+    let mut heading = None;
+    let mut in_code = false;
+    for line in body.lines() {
+        let l = line.trim();
+        if l.starts_with("```") {
+            in_code = !in_code;
+            continue;
+        }
+        if in_code || l.is_empty() {
+            continue;
+        }
+        if let Some(h) = l.strip_prefix('#') {
+            heading.get_or_insert_with(|| h.trim_start_matches('#').trim().to_string());
+            continue;
+        }
+        let l = l.trim_start_matches(['-', '*', '>', ' ']).trim();
+        if !l.is_empty() {
+            return clip(l, 200);
+        }
+    }
+    heading.map(|h| clip(&h, 200)).unwrap_or_default()
+}
+
+fn clip(s: &str, max: usize) -> String {
+    let s = s.replace(['\r', '\n'], " ");
+    if s.chars().count() <= max {
+        return s;
+    }
+    let mut t: String = s.chars().take(max - 1).collect();
+    t.push('…');
+    t
+}
+
+/// Install one Markdown file as a skill. A file with SKILL.md-style
+/// frontmatter keeps it; any other .md gets a name from its file name and a
+/// description from its first line of text.
+pub fn import_md(md_path: &str, scope: &str, project_root: Option<&str>) -> Result<Imported> {
+    let base = match scope {
+        "project" => project_dir(project_root.filter(|r| !r.is_empty()).ok_or_else(|| anyhow!("Choose a folder for this chat first to add project skills."))?),
+        _ => global_dir(),
+    };
+    let path = Path::new(md_path);
+    if std::fs::metadata(path)?.len() > MAX_MD_BYTES {
+        return Err(anyhow!("{} is too large for a skill (over 1 MB).", path.display()));
+    }
+    let raw = std::fs::read(path)?;
+    let text = String::from_utf8(raw).map_err(|_| anyhow!("{} isn't UTF-8 text.", path.display()))?;
+    let text = text.trim_start_matches('\u{feff}').to_string();
+    let (name, desc, body) = parse(&text);
+
+    // A file called SKILL.md is named after its folder, like any skill.
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let fallback = if stem.eq_ignore_ascii_case("SKILL") {
+        path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or(stem)
+    } else {
+        stem
+    };
+    let folder = name.as_deref().map(folder_name).filter(|n| !n.is_empty()).unwrap_or_else(|| folder_name(&fallback));
+    if !valid_name(&folder) {
+        return Err(anyhow!("Couldn't work out a skill name from {}.", path.display()));
+    }
+    let skill_name = name.clone().unwrap_or_else(|| folder.clone());
+
+    // Add whatever frontmatter is missing, keeping any that is there.
+    let mut missing = String::new();
+    if name.is_none() {
+        missing.push_str(&format!("name: {skill_name}\n"));
+    }
+    if desc.as_deref().map_or(true, |d| d.is_empty()) {
+        let d = guess_description(&body);
+        if desc.is_none() || !d.is_empty() {
+            missing.push_str(&format!("description: {}\n", if d.is_empty() { format!("Instructions from {}", path.file_name().unwrap_or_default().to_string_lossy()) } else { d }));
+        }
+    }
+    let has_front = text.starts_with("---") && text[3..].contains("\n---");
+    let content = if missing.is_empty() {
+        text.clone()
+    } else if has_front {
+        let after = text[3..].trim_start_matches([' ', '\t']).trim_start_matches('\r');
+        let after = after.strip_prefix('\n').unwrap_or(after);
+        // Drop an empty description line we are replacing.
+        let kept: String = if missing.contains("description:") {
+            let end = after.find("\n---").map(|i| i + 1).unwrap_or(0);
+            let (front, rest) = after.split_at(end);
+            front.lines().filter(|l| l.trim() != "description:" && l.trim() != "description: \"\"" && l.trim() != "description: ''").map(|l| format!("{l}\n")).collect::<String>() + rest
+        } else {
+            after.to_string()
+        };
+        format!("---\n{missing}{kept}")
+    } else {
+        format!("---\n{missing}---\n\n{text}")
+    };
+
+    let dir = base.join(&folder);
+    let replaced = dir.exists();
+    if replaced && !dir.join("SKILL.md").is_file() {
+        return Err(anyhow!("{} exists and isn't a skill; not replacing it.", dir.display()));
+    }
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("SKILL.md"), content)?;
+    Ok(Imported { name: skill_name, dir: dir.to_string_lossy().to_string(), replaced })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportReport {
+    pub imported: Vec<Imported>,
+    /// One line for each file that couldn't be imported.
+    pub errors: Vec<String>,
+}
+
+/// Install skills from files: .md / .markdown, .zip or .skill. Each file
+/// stands alone, so one bad file doesn't stop the rest.
+pub fn import_files(paths: &[String], scope: &str, project_root: Option<&str>) -> Result<ImportReport> {
+    let mut imported = vec![];
+    let mut errors = vec![];
+    for p in paths {
+        let file = Path::new(p).file_name().unwrap_or_default().to_string_lossy().to_string();
+        let ext = Path::new(p).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let got = match ext.as_str() {
+            "md" | "markdown" => import_md(p, scope, project_root).map(|i| vec![i]),
+            "zip" | "skill" => import_zip(p, scope, project_root),
+            _ => Err(anyhow!("isn't a .md, .zip or .skill file")),
+        };
+        match got {
+            Ok(mut v) => imported.append(&mut v),
+            Err(e) => errors.push(format!("{file}: {e}")),
+        }
+    }
+    if imported.is_empty() && !errors.is_empty() {
+        return Err(anyhow!(errors.join("\n")));
+    }
+    Ok(ImportReport { imported, errors })
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -275,6 +414,53 @@ mod tests {
         // Importing again replaces.
         let again = super::import_zip(&zp.to_string_lossy(), "project", Some(&project.to_string_lossy())).unwrap();
         assert!(again.iter().all(|i| i.replaced));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn imports_markdown_files() {
+        let tmp = std::env::temp_dir().join(format!("casylum-md-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let project = tmp.join("proj");
+        std::fs::create_dir_all(&project).unwrap();
+        let root = project.to_string_lossy().to_string();
+        let skills = super::project_dir(&root);
+
+        // Plain notes: name from the file, description from the first line.
+        let plain = tmp.join("Code Review Notes.md");
+        std::fs::write(&plain, "# Review\n\nCheck every PR for tests and docs.\n\n1. Read the diff").unwrap();
+        let got = super::import_md(&plain.to_string_lossy(), "project", Some(&root)).unwrap();
+        assert_eq!(got.name, "Code-Review-Notes");
+        let text = std::fs::read_to_string(skills.join("Code-Review-Notes/SKILL.md")).unwrap();
+        let (n, d, b) = super::parse(&text);
+        assert_eq!(n.as_deref(), Some("Code-Review-Notes"));
+        assert_eq!(d.as_deref(), Some("Check every PR for tests and docs."));
+        assert!(b.starts_with("# Review"));
+
+        // A SKILL.md keeps its frontmatter as it is.
+        let dir = tmp.join("deploy");
+        std::fs::create_dir_all(&dir).unwrap();
+        let md = dir.join("SKILL.md");
+        let src = "---\nname: ship-it\ndescription: Deploy safely\n---\nSteps";
+        std::fs::write(&md, src).unwrap();
+        let got = super::import_md(&md.to_string_lossy(), "project", Some(&root)).unwrap();
+        assert_eq!(got.name, "ship-it");
+        assert_eq!(std::fs::read_to_string(skills.join("ship-it/SKILL.md")).unwrap(), src);
+
+        // Frontmatter without a name: the folder's name fills it in.
+        std::fs::write(&md, "---\ndescription: Deploy safely\n---\nSteps").unwrap();
+        let got = super::import_files(&[md.to_string_lossy().to_string()], "project", Some(&root)).unwrap().imported;
+        assert_eq!(got[0].name, "deploy");
+        let (n, d, _) = super::parse(&std::fs::read_to_string(skills.join("deploy/SKILL.md")).unwrap());
+        assert_eq!(n.as_deref(), Some("deploy"));
+        assert_eq!(d.as_deref(), Some("Deploy safely"));
+
+        // Again: replaced.
+        let again = super::import_md(&md.to_string_lossy(), "project", Some(&root)).unwrap();
+        assert!(again.replaced);
+
+        // Other file types are refused.
+        assert!(super::import_files(&[tmp.join("x.txt").to_string_lossy().to_string()], "project", Some(&root)).is_err());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

@@ -412,6 +412,12 @@ async fn skill_import_zip(path: String, scope: String, project: Option<String>) 
     tauri::async_runtime::spawn_blocking(move || skills::import_zip(&path, &scope, project.as_deref())).await.map_err(e)?.map_err(e)
 }
 
+/// Install skills from .md, .zip or .skill files.
+#[tauri::command]
+async fn skill_import_files(paths: Vec<String>, scope: String, project: Option<String>) -> Res<skills::ImportReport> {
+    tauri::async_runtime::spawn_blocking(move || skills::import_files(&paths, &scope, project.as_deref())).await.map_err(e)?.map_err(e)
+}
+
 // ---------- MCP servers ----------
 
 #[tauri::command]
@@ -614,6 +620,7 @@ pub fn run() {
             project_update,
             project_delete,
             skill_import_zip,
+            skill_import_files,
             mcp_status,
             mcp_config,
             mcp_save_config,

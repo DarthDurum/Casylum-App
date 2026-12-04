@@ -138,6 +138,11 @@ export interface ImportedSkill {
   replaced: boolean;
 }
 
+export interface SkillImportReport {
+  imported: ImportedSkill[];
+  errors: string[];
+}
+
 export interface McpTool {
   name: string;
   description: string;
@@ -257,6 +262,9 @@ export const api = {
   skillToggle: (scope: string, name: string, enabled: boolean) => invoke<void>("skill_toggle", { scope, name, enabled }),
   skillImportZip: (path: string, scope: "global" | "project", project?: string) =>
     invoke<ImportedSkill[]>("skill_import_zip", { path, scope, project }),
+  /** Install skills from .md, .zip or .skill files. */
+  skillImportFiles: (paths: string[], scope: "global" | "project", project?: string) =>
+    invoke<SkillImportReport>("skill_import_files", { paths, scope, project }),
 
   mcpStatus: () => invoke<McpServer[]>("mcp_status"),
   mcpConfig: () => invoke<{ path: string; text: string }>("mcp_config"),

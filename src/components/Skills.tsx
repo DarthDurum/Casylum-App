@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, FileArchive, FolderGit2, Globe, Plus, Sparkles, Trash2 } from "lucide-react";
+import { ArrowLeft, FileUp, FolderGit2, Globe, Plus, Sparkles, Trash2 } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api, type Skill } from "../lib/api";
 import { useStore } from "../store";
 import { CodeView } from "./Code";
@@ -85,19 +86,64 @@ export function SkillsPane({ onEditing }: { onEditing: (editing: boolean) => voi
     }
   };
 
-  const importZip = async (scope: Scope) => {
-    const file = await open({ multiple: false, directory: false, filters: [{ name: "Skill package", extensions: ["zip", "skill"] }] });
-    if (typeof file !== "string") return;
+  const importPaths = async (paths: string[], scope: Scope) => {
+    if (!paths.length) return;
     try {
-      const got = await api.skillImportZip(file, scope, project);
-      const names = got.map((g) => g.name).join(", ");
-      const replaced = got.filter((g) => g.replaced).length;
-      notify(`Imported ${got.length === 1 ? "skill" : `${got.length} skills`}: ${names}${replaced ? ` (${replaced} replaced)` : ""}`);
+      const { imported, errors } = await api.skillImportFiles(paths, scope, project);
+      const names = imported.map((g) => g.name).join(", ");
+      const replaced = imported.filter((g) => g.replaced).length;
+      const failed = errors.length ? `. Couldn't import: ${errors.join("; ")}` : "";
+      notify(`Imported ${imported.length === 1 ? "skill" : `${imported.length} skills`}: ${names}${replaced ? ` (${replaced} replaced)` : ""}${failed}`);
       await load();
     } catch (e) {
       notify(String(e));
     }
   };
+
+  const importFiles = async (scope: Scope) => {
+    const picked = await open({
+      multiple: true,
+      directory: false,
+      title: "Import skills",
+      filters: [{ name: "Skill (.md, .zip, .skill)", extensions: ["md", "markdown", "zip", "skill"] }],
+    });
+    const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+    await importPaths(paths, scope);
+  };
+
+  // Files dropped on the list are added for all chats.
+  const [dropping, setDropping] = useState(false);
+  const editingRef = useRef(false);
+  editingRef.current = !!draft;
+  const importRef = useRef(importPaths);
+  importRef.current = importPaths;
+  useEffect(() => {
+    let un: (() => void) | undefined;
+    let gone = false;
+    try {
+      void getCurrentWebview()
+        .onDragDropEvent((e) => {
+          if (editingRef.current) return;
+          const p = e.payload;
+          if (p.type === "enter" || p.type === "over") setDropping(true);
+          else if (p.type === "leave") setDropping(false);
+          else if (p.type === "drop") {
+            setDropping(false);
+            const ok = p.paths.filter((f) => /\.(md|markdown|zip|skill)$/i.test(f));
+            if (!ok.length) notify("Drop a .md, .zip or .skill file to add a skill.");
+            else void importRef.current(ok, "global");
+          }
+        })
+        .then((f) => (gone ? f() : (un = f)))
+        .catch(() => {});
+    } catch {
+      // plain browser preview
+    }
+    return () => {
+      gone = true;
+      un?.();
+    };
+  }, []);
 
   if (draft)
     return (
@@ -160,7 +206,7 @@ export function SkillsPane({ onEditing }: { onEditing: (editing: boolean) => voi
     <>
       <div className="pane-head">
         <p className="muted small">
-          Skills are reusable instructions. The agent sees each skill's description and loads the full text when a task needs it. Claude Code-style skill folders (a SKILL.md, plus any scripts) work as they are.
+          Skills are reusable instructions. The agent sees each skill's description and loads the full text when a task needs it. Claude Code-style skill folders (a SKILL.md, plus any scripts) work as they are. Import any .md file to make it a skill, or a .zip / .skill package, or drop the files here.
         </p>
         <div className="pane-actions">
           <ScopeButton
@@ -172,9 +218,10 @@ export function SkillsPane({ onEditing }: { onEditing: (editing: boolean) => voi
               setDraft({ scope, name: "my-skill", content: TEMPLATE("my-skill"), isNew: true });
             }}
           />
-          <ScopeButton icon={<FileArchive size={13} />} label="Import .zip" hasFolder={!!project} onPick={importZip} />
+          <ScopeButton icon={<FileUp size={13} />} label="Import file" hasFolder={!!project} onPick={importFiles} />
         </div>
       </div>
+      {dropping && <div className="skill-drop">Drop .md, .zip or .skill files to add them for all chats</div>}
       {groups.map(([scope, label]) => {
         const list = skills.filter((s) => s.scope === scope);
         if (scope === "project" && !project) return null;
