@@ -848,8 +848,11 @@ kbd {
   gap: 22px;
 }
 .msg {
-  /* Off-screen messages skip layout and paint: long chats stay smooth. */
+  /* Off-screen messages skip layout and paint: long chats stay smooth. The
+     margin lets hover backgrounds that sit just outside a message (step rows)
+     keep their rounded corners instead of being clipped square. */
   content-visibility: auto;
+  overflow-clip-margin: 12px;
   contain-intrinsic-size: auto 120px;
   animation: rise 0.2s var(--ease);
 }
@@ -1073,11 +1076,30 @@ kbd {
 .thinking-body {
   margin-top: 6px;
   font-size: 12.5px;
+  line-height: 1.6;
   color: var(--muted);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   max-height: 220px;
   overflow-y: auto;
   user-select: text;
+}
+/* While streaming: a window onto the newest lines. It grows a line at a time
+   up to five lines, then holds its height; older lines fade out at the top. */
+.thinking.live .thinking-body {
+  max-height: calc(12.5px * 1.6 * 5);
+  overflow: hidden;
+  overflow-anchor: none;
+}
+.thinking.live .thinking-body.full {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 40%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 40%);
+}
+.msg.draft {
+  /* The live reply is always on screen and changes every frame: lay it out
+     normally and don't replay the entry animation. */
+  content-visibility: visible;
+  animation: none;
 }
 
 /* steps */
