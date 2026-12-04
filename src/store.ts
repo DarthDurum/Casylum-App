@@ -141,6 +141,33 @@ export const useStore = create<Store>((set, get) => {
       return { chats: { ...s.chats, [sid]: { ...cur, ...fn(cur) } } };
     });
 
+  // Streamed text and thinking arrive many times per frame. Collect them and
+  // apply once per animation frame, so the chat re-renders at most 60 times a
+  // second instead of on every token (which made the live view flicker).
+  const pendingDeltas = new Map<string, { text: string; thinking: string }>();
+  let deltaFrame = 0;
+  const flushDeltas = (only?: string) => {
+    for (const [sid, d] of pendingDeltas) {
+      if (only && sid !== only) continue;
+      pendingDeltas.delete(sid);
+      if (!d.text && !d.thinking) continue;
+      patchChat(sid, (c) => {
+        const cur = c.draft ?? { text: "", thinking: "", pendingTool: null };
+        return { draft: { ...cur, text: cur.text + d.text, thinking: cur.thinking + d.thinking } };
+      });
+    }
+  };
+  const queueDelta = (sid: string, key: "text" | "thinking", text: string) => {
+    const d = pendingDeltas.get(sid) ?? { text: "", thinking: "" };
+    d[key] += text;
+    pendingDeltas.set(sid, d);
+    if (!deltaFrame)
+      deltaFrame = requestAnimationFrame(() => {
+        deltaFrame = 0;
+        flushDeltas();
+      });
+  };
+
   const loadChat = async (id: string) => {
     const sess = await api.loadSession(id);
     patchChat(id, (c) => ({ messages: sess.messages, usage: sess.usage, runs: sess.runs, running: c.running }));
@@ -412,15 +439,17 @@ export const useStore = create<Store>((set, get) => {
 
     handleEvent(ev) {
       const sid = ev.session_id;
+      // Anything but a delta must see every delta that came before it.
+      if (ev.kind !== "text_delta" && ev.kind !== "thinking_delta") flushDeltas(sid);
       switch (ev.kind) {
         case "started":
           patchChat(sid, () => ({ running: true, error: null, draft: { text: "", thinking: "", pendingTool: null } }));
           break;
         case "text_delta":
-          patchChat(sid, (c) => ({ draft: { ...(c.draft ?? { text: "", thinking: "", pendingTool: null }), text: (c.draft?.text ?? "") + ev.text } }));
+          queueDelta(sid, "text", ev.text);
           break;
         case "thinking_delta":
-          patchChat(sid, (c) => ({ draft: { ...(c.draft ?? { text: "", thinking: "", pendingTool: null }), thinking: (c.draft?.thinking ?? "") + ev.text } }));
+          queueDelta(sid, "thinking", ev.text);
           break;
         case "tool_started":
           patchChat(sid, (c) => ({ draft: { ...(c.draft ?? { text: "", thinking: "", pendingTool: null }), pendingTool: ev.name } }));

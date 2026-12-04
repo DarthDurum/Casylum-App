@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Brain, Check, ChevronDown, Copy, FolderOpen, PanelRight, Paperclip, Pencil, RotateCcw, RotateCw, Trash2, TriangleAlert } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Attachment, Message } from "../lib/api";
@@ -205,7 +205,7 @@ function Conversation() {
           );
         })}
         {chat.draft && (chat.draft.text || chat.draft.thinking || chat.draft.pendingTool) && (
-          <div className="msg assistant">
+          <div className="msg assistant draft">
             {chat.draft.thinking && <Thinking text={chat.draft.thinking} live />}
             {chat.draft.text && <Markdown text={chat.draft.text} />}
             {chat.draft.pendingTool && <div className="pending-tool">Preparing {chat.draft.pendingTool.replace("_", " ")}…</div>}
@@ -277,6 +277,15 @@ function ErrorNote({ text }: { text: string }) {
 
 function Thinking({ text, live }: { text: string; live?: boolean }) {
   const [open, setOpen] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  // While streaming, keep the newest line in view. Done before paint, so the
+  // box never shows a frame with the text in the wrong place.
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!live || !el) return;
+    el.scrollTop = el.scrollHeight;
+    el.classList.toggle("full", el.scrollHeight > el.clientHeight + 1);
+  }, [text, live]);
   if (!text.trim()) return null;
   return (
     <div className={`thinking ${live ? "live" : ""}`}>
@@ -285,7 +294,11 @@ function Thinking({ text, live }: { text: string; live?: boolean }) {
         <span>{live ? "Thinking…" : "Thought process"}</span>
         <ChevronDown size={13} className={open ? "rot" : ""} />
       </button>
-      {(open || live) && <div className="thinking-body">{live ? text.slice(-600) : text}</div>}
+      {(open || live) && (
+        <div ref={body} className="thinking-body">
+          {text.trimStart()}
+        </div>
+      )}
     </div>
   );
 }
