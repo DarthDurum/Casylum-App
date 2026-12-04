@@ -43,7 +43,7 @@ export interface ChatState {
 
 export type PanelTab = "plan" | "changes" | "files" | "terminal";
 export type Modal = null | "settings" | "palette" | "project" | "catalog";
-export type SettingsTab = "providers" | "general" | "appearance" | "skills" | "mcp" | "plugins";
+export type SettingsTab = "providers" | "general" | "appearance" | "skills" | "mcp" | "plugins" | "tokens";
 
 const emptyChat = (): ChatState => ({
   messages: [],

@@ -31,7 +31,14 @@ export function Chat() {
         </div>
         <div className="head-right">
           {chat.usage.input_tokens + chat.usage.output_tokens > 0 && (
-            <span className="usage" title="Tokens used in this chat (input / output)">
+            <span
+              className="usage"
+              title={
+                chat.usage.cached_tokens
+                  ? `Tokens used in this chat (input / output). ${formatTokens(chat.usage.cached_tokens)} of the input came from the cache.`
+                  : "Tokens used in this chat (input / output)"
+              }
+            >
               {formatTokens(chat.usage.input_tokens)} in / {formatTokens(chat.usage.output_tokens)} out
             </span>
           )}
@@ -496,6 +503,10 @@ function MessageView({ message, results }: { message: Message; results: ReturnTy
             <Markdown text={g.block.text} />
           ) : g.block.type === "thinking" ? (
             <Thinking text={g.block.thinking} />
+          ) : g.block.type === "compaction" ? (
+            <div className="compaction-note" title={g.block.content}>
+              Earlier messages were summarized to save tokens. Hover to read the summary.
+            </div>
           ) : null}
         </Fragment>
       ))}

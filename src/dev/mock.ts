@@ -73,6 +73,10 @@ let settings: Settings = {
   recent_projects: ["/Users/you/code/shopfront"],
   disabled_skills: [],
   auto_update: true,
+  prompt_cache: true,
+  cache_keepalive_min: 15,
+  long_context: "off",
+  long_context_at: 150000,
   disabled_models: ["anthropic:claude-haiku-5-5"],
   custom_providers: [{ id: "custom-work-gateway-x1y2", name: "Work gateway", base_url: "https://llm.internal.example.com/v1", models: [] }],
 };

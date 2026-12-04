@@ -3124,3 +3124,13 @@ body.dragging .panel-drag {
     display: none;
   }
 }
+
+.compaction-note {
+  margin: 6px 0;
+  padding: 6px 10px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: help;
+}

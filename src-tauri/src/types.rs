@@ -54,6 +54,11 @@ pub enum Block {
         name: String,
         text: String,
     },
+    /// A server-written summary of the turns before it (Anthropic compaction).
+    /// Anthropic ignores everything before it; other providers skip it.
+    Compaction {
+        content: String,
+    },
 }
 
 impl Block {
@@ -105,6 +110,9 @@ pub enum StopReason {
 pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Part of `input_tokens` read from the prompt cache (billed at a fraction).
+    #[serde(default)]
+    pub cached_tokens: u64,
 }
 
 #[derive(Debug, Clone)]

@@ -246,6 +246,44 @@ pub struct TurnRequest<'a> {
     pub base_url: Option<String>,
     /// Thinking level from settings ("off" … "max"); "high" keeps each API's default behaviour.
     pub thinking: &'a str,
+    /// The chat this request belongs to, so a provider can keep its cache warm.
+    pub session_id: &'a str,
+    pub saving: Saving,
+}
+
+/// Token-saving options from settings. Only the Anthropic adapter uses them;
+/// OpenAI and Gemini cache repeated prefixes on their own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Saving {
+    /// Cache the conversation as well as the system prompt.
+    pub cache: bool,
+    pub long_context: LongContext,
+    /// Input tokens at which `long_context` kicks in.
+    pub long_context_at: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LongContext {
+    #[default]
+    Off,
+    /// Server-side context editing: old tool results are replaced by a stub.
+    ClearTools,
+    /// Server-side compaction: older turns are replaced by a summary.
+    Compact,
+}
+
+impl Saving {
+    pub fn from_settings(s: &crate::settings::Settings) -> Self {
+        Self {
+            cache: s.prompt_cache,
+            long_context: match s.long_context.as_str() {
+                "clear_tools" => LongContext::ClearTools,
+                "compact" => LongContext::Compact,
+                _ => LongContext::Off,
+            },
+            long_context_at: s.long_context_at.max(50_000),
+        }
+    }
 }
 
 pub async fn stream_turn(
@@ -501,7 +539,7 @@ mod tests {
     }
 
     fn req<'a>(provider: &'a str, base: Option<String>, msgs: &'a [Message], tools: &'a [ToolSpec]) -> TurnRequest<'a> {
-        TurnRequest { provider, model: "m", system: "sys", messages: msgs, tools, api_key: Some("k".into()), base_url: base, thinking: "high" }
+        TurnRequest { provider, model: "m", system: "sys", messages: msgs, tools, api_key: Some("k".into()), base_url: base, thinking: "high", session_id: "", saving: Saving::default() }
     }
 
     #[tokio::test]

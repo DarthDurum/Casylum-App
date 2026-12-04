@@ -85,6 +85,7 @@ pub fn save_session(s: &Session) -> Result<()> {
 }
 
 pub fn delete_session(id: &str) -> Result<()> {
+    crate::providers::anthropic::forget(id);
     let _ = std::fs::remove_file(session_path(id)?);
     Ok(())
 }
@@ -307,7 +308,40 @@ pub async fn run_agent(app: AppHandle, state: Arc<AgentState>, http: reqwest::Cl
         emit(&app, AgentEvent::Error { session_id: sid.clone(), message });
     }
     state.running.lock().remove(&sid);
+    keep_cache_warm(&state, &http, &args.provider, &sid);
     emit(&app, AgentEvent::Done { session_id: sid, run_id, files_changed, stopped: cancel.is_cancelled() });
+}
+
+/// After a reply, keep the chat's prompt cache alive for a while so a reply
+/// that comes a few minutes later reads the conversation instead of paying to
+/// write it again. Stops when the chat sends a new request, when the time is
+/// up, or when a refresh finds nothing to read.
+fn keep_cache_warm(state: &Arc<AgentState>, http: &reqwest::Client, provider: &str, sid: &str) {
+    use crate::providers::anthropic;
+    let s = settings::load();
+    let anthropic_api = crate::providers::info_in(provider, &s).map(|p| p.kind == crate::providers::Kind::Anthropic).unwrap_or(false);
+    if !anthropic_api || !s.prompt_cache || s.cache_keepalive_min == 0 {
+        anthropic::forget(sid);
+        return;
+    }
+    let Some(gen) = anthropic::warm_gen(sid) else { return };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(u64::from(s.cache_keepalive_min) * 60);
+    let (state, http, sid) = (state.clone(), http.clone(), sid.to_string());
+    tauri::async_runtime::spawn(async move {
+        while let Some(wait) = anthropic::next_refresh(&sid, gen) {
+            if std::time::Instant::now() + wait > deadline {
+                break;
+            }
+            tokio::time::sleep(wait).await;
+            if state.running.lock().contains_key(&sid) {
+                break;
+            }
+            match anthropic::keep_warm(&http, &sid, gen).await {
+                Ok(true) => {}
+                _ => break,
+            }
+        }
+    });
 }
 
 async fn drive(
@@ -418,6 +452,8 @@ async fn drive(
             api_key: None,
             base_url,
             thinking: &settings.thinking,
+            session_id: sid,
+            saving: crate::providers::Saving::from_settings(&settings),
         };
         let app2 = app.clone();
         let sid2 = sid.clone();
@@ -452,6 +488,7 @@ async fn drive(
 
         session.usage.input_tokens += turn.usage.input_tokens;
         session.usage.output_tokens += turn.usage.output_tokens;
+        session.usage.cached_tokens += turn.usage.cached_tokens;
         emit(app, AgentEvent::Usage { session_id: sid.clone(), turn: turn.usage.clone(), total: session.usage.clone() });
 
         let has_calls = turn.content.iter().any(|b| matches!(b, Block::ToolUse { .. }));

@@ -45,6 +45,17 @@ pub struct Settings {
     pub disabled_models: Vec<String>,
     /// OpenAI-compatible endpoints the user added and named.
     pub custom_providers: Vec<CustomProvider>,
+    /// Token saving, for Claude models. Cache the whole conversation, not
+    /// only the system prompt, so each turn rereads it at the cache price.
+    pub prompt_cache: bool,
+    /// Minutes to keep a chat's cache warm after a reply (0 = off), by
+    /// resending the last request with `max_tokens: 0` just before it expires.
+    pub cache_keepalive_min: u32,
+    /// What to do when a chat grows long: "off", "clear_tools" (drop old
+    /// tool output on the server) or "compact" (summarize older turns).
+    pub long_context: String,
+    /// Input tokens at which `long_context` kicks in (50,000 at least).
+    pub long_context_at: u32,
 }
 
 /// A user-added OpenAI-compatible provider. Its key lives in the keychain
@@ -78,6 +89,10 @@ impl Default for Settings {
             auto_update: true,
             disabled_models: vec![],
             custom_providers: vec![],
+            prompt_cache: true,
+            cache_keepalive_min: 15,
+            long_context: "off".into(),
+            long_context_at: 150_000,
         }
     }
 }

@@ -15,6 +15,7 @@ const TABS: Array<[SettingsTab, string]> = [
   ["plugins", "Plugins"],
   ["mcp", "MCP servers"],
   ["skills", "Skills"],
+  ["tokens", "Token saving"],
   ["appearance", "Appearance"],
   ["general", "General"],
 ];
@@ -51,6 +52,7 @@ export function SettingsModal() {
           {tab === "plugins" && <PluginsPane />}
           {tab === "providers" && <ProvidersPane />}
           {tab === "appearance" && <AppearancePane />}
+          {tab === "tokens" && <TokensPane />}
           {tab === "general" && (
             <div className="form">
               <label>
@@ -75,6 +77,97 @@ export function SettingsModal() {
         </div>
       </div>
     </Modal>
+  );
+}
+
+function TokensPane() {
+  const settings = useStore((s) => s.settings)!;
+  const update = useStore((s) => s.updateSettings);
+  const cache = settings.prompt_cache ?? true;
+  const keep = settings.cache_keepalive_min ?? 15;
+  const long = settings.long_context ?? "off";
+  const at = settings.long_context_at ?? 150000;
+  return (
+    <div className="form">
+      <small className="muted small field-note">
+        These apply to Claude models through the Anthropic API. OpenAI and Gemini already cache repeated prompts on their own.
+      </small>
+      <label>
+        <span>Cache the conversation</span>
+        <div className="seg">
+          {(
+            [
+              [true, "On"],
+              [false, "Off"],
+            ] as const
+          ).map(([v, l]) => (
+            <button key={l} className={cache === v ? "on" : ""} onClick={() => update({ prompt_cache: v })}>
+              {l}
+            </button>
+          ))}
+        </div>
+        <small className="muted small field-note">
+          Each turn rereads the earlier conversation from the cache instead of paying for it again. A cached token costs 2.5% of the normal input price
+          on Fable 5.2 and 5% on Opus 5.5. The model sees exactly the same text, so answers don't change.
+        </small>
+      </label>
+      <label>
+        <span>Keep the cache warm after a reply</span>
+        <div className="seg">
+          {(
+            [
+              [0, "Off"],
+              [15, "15 min"],
+              [30, "30 min"],
+              [60, "60 min"],
+            ] as const
+          ).map(([v, l]) => (
+            <button key={l} className={keep === v ? "on" : ""} disabled={!cache} onClick={() => update({ cache_keepalive_min: v })}>
+              {l}
+            </button>
+          ))}
+        </div>
+        <small className="muted small field-note">
+          The cache forgets a chat after 5 idle minutes. While you think about your reply, Casylum refreshes it every 4½ minutes for this long. A refresh
+          costs only a cache read (about $0.02 for a 100K-token chat on Fable 5.2); a cold start costs a full write (about $1).
+        </small>
+      </label>
+      <label>
+        <span>When a chat gets long</span>
+        <div className="seg">
+          {(
+            [
+              ["off", "Keep everything"],
+              ["clear_tools", "Clear old tool output"],
+              ["compact", "Summarize older turns"],
+            ] as const
+          ).map(([v, l]) => (
+            <button key={v} className={long === v ? "on" : ""} onClick={() => update({ long_context: v })}>
+              {l}
+            </button>
+          ))}
+        </div>
+        <small className="muted small field-note">
+          {long === "clear_tools"
+            ? "Old file reads and command output are replaced by a short note on the server; the model's own messages and your messages stay, and it can read a file again when it needs it. The last 4 tool results, the plan and skills are always kept. Your saved chat is not changed."
+            : long === "compact"
+              ? "Claude writes a summary of the older turns and continues from it. The biggest saving for very long chats, but details the summary leaves out are gone for the model. Your saved chat is not changed."
+              : "The model always sees the whole chat. Best memory, highest cost in long chats."}
+        </small>
+      </label>
+      {long !== "off" && (
+        <label>
+          <span>Start at</span>
+          <div className="seg">
+            {[50000, 100000, 150000, 200000].map((v) => (
+              <button key={v} className={at === v ? "on" : ""} onClick={() => update({ long_context_at: v })}>
+                {v / 1000}K tokens
+              </button>
+            ))}
+          </div>
+        </label>
+      )}
+    </div>
   );
 }
 
