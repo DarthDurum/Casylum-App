@@ -6,6 +6,7 @@ mod projects;
 mod providers;
 mod settings;
 mod skills;
+mod pricing;
 mod terminal;
 mod tools;
 mod types;

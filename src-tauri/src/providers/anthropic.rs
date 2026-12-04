@@ -270,7 +270,9 @@ pub async fn keep_warm(http: &reqwest::Client, sid: &str, gen: u64) -> Result<bo
     let started = Instant::now();
     let resp = check(post(http, &key, &betas).json(&body).send().await?, "Anthropic").await?;
     let v: Value = resp.json().await?;
-    let read = v["usage"]["cache_read_input_tokens"].as_u64().unwrap_or(0);
+    let u = &v["usage"];
+    let read = u["cache_read_input_tokens"].as_u64().unwrap_or(0);
+
     if let Some(w) = WARM.lock().get_mut(sid).filter(|w| w.gen == gen) {
         w.started = started;
     }
@@ -315,9 +317,8 @@ pub async fn stream(
             "message_start" => {
                 let u = &v["message"]["usage"];
                 usage.cached_tokens = u["cache_read_input_tokens"].as_u64().unwrap_or(0);
-                usage.input_tokens = u["input_tokens"].as_u64().unwrap_or(0)
-                    + usage.cached_tokens
-                    + u["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+                usage.cache_write_tokens = u["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+                usage.input_tokens = u["input_tokens"].as_u64().unwrap_or(0) + usage.cached_tokens + usage.cache_write_tokens;
             }
             "content_block_start" => {
                 let idx = v["index"].as_u64().unwrap_or(0) as usize;

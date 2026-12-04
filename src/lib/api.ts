@@ -99,6 +99,14 @@ export interface Usage {
   output_tokens: number;
   /** Part of input_tokens read from the prompt cache. */
   cached_tokens?: number;
+  cache_write_tokens?: number;
+  /** Estimated cost in USD (Claude models only). */
+  cost_usd?: number;
+  /** Chat totals: tokens the model reads next, and its context window (0 = unknown). */
+  context_tokens?: number;
+  context_window?: number;
+  /** Chat totals per model. */
+  by_model?: Record<string, { input_tokens: number; output_tokens: number; cached_tokens: number; cost_usd: number }>;
 }
 
 export interface SessionSummary {

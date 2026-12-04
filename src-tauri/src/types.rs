@@ -113,6 +113,47 @@ pub struct Usage {
     /// Part of `input_tokens` read from the prompt cache (billed at a fraction).
     #[serde(default)]
     pub cached_tokens: u64,
+    /// Part of `input_tokens` written to the prompt cache (billed at 1.25×).
+    #[serde(default)]
+    pub cache_write_tokens: u64,
+    /// Estimated cost in USD (Claude models on the Anthropic API; 0 otherwise).
+    #[serde(default)]
+    pub cost_usd: f64,
+    /// Chat totals only: the size of the conversation the model will read next
+    /// (last prompt + its reply), and the model's context window (0 = unknown).
+    #[serde(default)]
+    pub context_tokens: u64,
+    #[serde(default)]
+    pub context_window: u64,
+    /// Chat totals only: the same counts for each model used in the chat.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub by_model: std::collections::BTreeMap<String, ModelUsage>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ModelUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub cached_tokens: u64,
+    #[serde(default)]
+    pub cost_usd: f64,
+}
+
+impl Usage {
+    /// Add one request's usage to a chat's totals.
+    pub fn add(&mut self, model: &str, t: &Usage) {
+        self.input_tokens += t.input_tokens;
+        self.output_tokens += t.output_tokens;
+        self.cached_tokens += t.cached_tokens;
+        self.cache_write_tokens += t.cache_write_tokens;
+        self.cost_usd += t.cost_usd;
+        let m = self.by_model.entry(model.to_string()).or_default();
+        m.input_tokens += t.input_tokens;
+        m.output_tokens += t.output_tokens;
+        m.cached_tokens += t.cached_tokens;
+        m.cost_usd += t.cost_usd;
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -486,9 +486,20 @@ async fn drive(
             }
         };
 
-        session.usage.input_tokens += turn.usage.input_tokens;
-        session.usage.output_tokens += turn.usage.output_tokens;
-        session.usage.cached_tokens += turn.usage.cached_tokens;
+        let mut turn = turn;
+        {
+            let u = &turn.usage;
+            let fresh = u.input_tokens.saturating_sub(u.cached_tokens + u.cache_write_tokens);
+            // Priced only where the bill follows Anthropic's list prices.
+            let anthropic_api = crate::providers::info_in(&args.provider, &settings).map(|p| p.kind == crate::providers::Kind::Anthropic).unwrap_or(false);
+            if anthropic_api {
+                turn.usage.cost_usd = crate::pricing::cost(&args.model, fresh, u.cache_write_tokens, u.cached_tokens, u.output_tokens);
+            }
+        }
+        session.usage.add(&args.model, &turn.usage);
+        // The next request carries this one's prompt plus its reply.
+        session.usage.context_tokens = turn.usage.input_tokens + turn.usage.output_tokens;
+        session.usage.context_window = crate::pricing::context_window(&args.provider, &args.model).unwrap_or(0);
         emit(app, AgentEvent::Usage { session_id: sid.clone(), turn: turn.usage.clone(), total: session.usage.clone() });
 
         let has_calls = turn.content.iter().any(|b| matches!(b, Block::ToolUse { .. }));
