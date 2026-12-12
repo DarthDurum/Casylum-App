@@ -13,7 +13,7 @@ const TABS: Array<{ id: PanelTab; label: string }> = [
   { id: "terminal", label: "Terminal" },
 ];
 
-export function ContextPanel() {
+export function ContextPanel({ hidden = false }: { hidden?: boolean }) {
   const panel = useStore((s) => s.panel);
   const setPanel = useStore((s) => s.setPanel);
   const project = useStore((s) => s.project);
@@ -45,7 +45,7 @@ export function ContextPanel() {
   };
 
   return (
-    <aside className="panel" style={{ width }}>
+    <aside className="panel" style={{ width, display: hidden ? "none" : undefined }} aria-hidden={hidden || undefined}>
       <div className="panel-drag" onMouseDown={startDrag} />
       <div className="tabs" data-tauri-drag-region="deep">
         {TABS.map((t) => (
@@ -58,10 +58,10 @@ export function ContextPanel() {
       <div className="panel-body">
         {panel === "plan" && <PlanTab />}
         {panel === "changes" && <ChangesTab />}
-        {panel === "files" && project && <FilesTab root={project} />}
+        {panel === "files" && project && <FilesTab key={project} root={project} />}
         {project && termMounted && (
           <div className="term-slot" style={{ display: panel === "terminal" ? "flex" : "none" }}>
-            <TerminalView key={project} cwd={project} visible={panel === "terminal"} />
+            <TerminalView key={project} cwd={project} visible={!hidden && panel === "terminal"} />
           </div>
         )}
         {!project && panel !== "plan" && <div className="panel-empty">Open a folder to see files and use the terminal.</div>}
@@ -111,7 +111,10 @@ function ChangesTab() {
   const changes = useMemo(() => sessionChanges(chat.messages), [chat.messages]);
   const [sel, setSel] = useState<string | null>(null);
   useEffect(() => {
-    if (focusFile) setSel(focusFile);
+    if (!focusFile) return;
+    setSel(focusFile);
+    // Used up, so asking for the same file again selects it again.
+    useStore.setState({ focusFile: null });
   }, [focusFile]);
   const current = changes.find((c) => c.path === sel) ?? changes[0];
   const runs = chat.runs.filter((r) => !r.reverted);
@@ -151,7 +154,12 @@ function ChangesTab() {
           <span>
             {runs.length} run{runs.length === 1 ? "" : "s"} with changes
           </span>
-          <button className="btn ghost sm" onClick={() => revert(runs[runs.length - 1].id)}>
+          <button
+            className="btn ghost sm"
+            onClick={() => revert(runs[runs.length - 1].id)}
+            disabled={chat.running}
+            title={chat.running ? "Wait for this chat to finish" : undefined}
+          >
             <RotateCcw size={13} /> Undo latest run
           </button>
         </div>
@@ -178,12 +186,17 @@ function FilesTab({ root }: { root: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running]);
 
+  // Only the file clicked last may fill the preview, however the reads finish.
+  const latest = useRef<string | null>(null);
   const view = async (path: string) => {
+    latest.current = path;
     setOpen(path);
     setErr(null);
     try {
-      setContent(await api.fsRead(root, path));
+      const text = await api.fsRead(root, path);
+      if (latest.current === path) setContent(text);
     } catch (e) {
+      if (latest.current !== path) return;
       setErr(String(e));
       setContent("");
     }
@@ -198,7 +211,7 @@ function FilesTab({ root }: { root: string }) {
             <RefreshCw size={12} />
           </button>
         </div>
-        <TreeLevel key={rev} root={root} rel="." depth={0} onOpen={view} selected={open} />
+        <TreeLevel root={root} rel="." depth={0} onOpen={view} selected={open} rev={rev} />
       </div>
       <div className="file-view">
         {open ? (
@@ -214,7 +227,7 @@ function FilesTab({ root }: { root: string }) {
   );
 }
 
-function TreeLevel({ root, rel, depth, onOpen, selected }: { root: string; rel: string; depth: number; onOpen: (p: string) => void; selected: string | null }) {
+function TreeLevel({ root, rel, depth, onOpen, selected, rev }: { root: string; rel: string; depth: number; onOpen: (p: string) => void; selected: string | null; rev: number }) {
   const [items, setItems] = useState<FsEntry[] | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const mounted = useRef(true);
@@ -224,7 +237,8 @@ function TreeLevel({ root, rel, depth, onOpen, selected }: { root: string; rel: 
     return () => {
       mounted.current = false;
     };
-  }, [root, rel]);
+    // `rev` re-reads the folder (after a run, or Refresh) and keeps what is folded open.
+  }, [root, rel, rev]);
   if (!items) return <div className="tree-loading" style={{ paddingLeft: 12 + depth * 14 }}>…</div>;
   return (
     <>
@@ -239,7 +253,7 @@ function TreeLevel({ root, rel, depth, onOpen, selected }: { root: string; rel: 
             {it.is_dir ? <Folder size={13} /> : <File size={13} />}
             <span>{it.name}</span>
           </button>
-          {it.is_dir && expanded[it.path] && <TreeLevel root={root} rel={it.path} depth={depth + 1} onOpen={onOpen} selected={selected} />}
+          {it.is_dir && expanded[it.path] && <TreeLevel root={root} rel={it.path} depth={depth + 1} onOpen={onOpen} selected={selected} rev={rev} />}
         </div>
       ))}
     </>

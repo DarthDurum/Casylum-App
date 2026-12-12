@@ -13,7 +13,7 @@ import {
   type Usage,
 } from "./lib/api";
 import type { ModelList } from "./lib/models";
-import { applyTheme, resolveMode } from "./lib/themes";
+import { applyTextSize, applyTheme, resolveMode } from "./lib/themes";
 import { before, turns, withoutReply, withoutTurn, promptParts, type Turn } from "./lib/turns";
 
 export interface Approval {
@@ -38,6 +38,8 @@ export interface ChatState {
   usage: Usage;
   runs: RunInfo[];
   error: string | null;
+  /** What the last run wants the user to know (cut-off reply, step limit, key switch). Cleared when a run starts. */
+  notices: string[];
   lastRun: { id: string; files: number } | null;
 }
 
@@ -55,6 +57,7 @@ const emptyChat = (): ChatState => ({
   usage: { input_tokens: 0, output_tokens: 0 },
   runs: [],
   error: null,
+  notices: [],
   lastRun: null,
 });
 
@@ -86,7 +89,8 @@ interface Store {
   loadModels(provider: string, refresh?: boolean): Promise<ModelList | null>;
   /** Clear the current chat's folder. */
   leaveProject(): Promise<void>;
-  updateSettings(patch: Partial<Settings>): Promise<void>;
+  /** Saves at once. Resolves false (after telling the user) when the save failed. */
+  updateSettings(patch: Partial<Settings>): Promise<boolean>;
   /** Set the current chat's folder. Other chats keep theirs. */
   openProject(path: string): Promise<void>;
   closeProject(path: string): Promise<void>;
@@ -233,6 +237,7 @@ export const useStore = create<Store>((set, get) => {
     async init() {
       const [settings, providers, running] = await Promise.all([api.getSettings(), api.listProviders(), api.running()]);
       applyTheme(settings.palette, settings.theme);
+      applyTextSize(settings.chat_text);
       set({ settings, providers, project: null, ready: true });
       void get().refreshProjects();
       void get().refreshMcp();
@@ -268,14 +273,21 @@ export const useStore = create<Store>((set, get) => {
 
     async updateSettings(patch) {
       const cur = get().settings;
-      if (!cur) return;
+      if (!cur) return false;
       const next = { ...cur, ...patch };
       set({ settings: next });
       if (patch.theme || patch.palette) applyTheme(next.palette, next.theme);
+      if (patch.chat_text) applyTextSize(next.chat_text);
       try {
         await api.saveSettings(next);
+        return true;
       } catch (e) {
+        // Show what is really saved, not the change that failed.
+        set({ settings: cur });
+        if (patch.theme || patch.palette) applyTheme(cur.palette, cur.theme);
+        if (patch.chat_text) applyTextSize(cur.chat_text);
         get().notify(`Couldn't save settings: ${e}`);
+        return false;
       }
     },
 
@@ -401,7 +413,7 @@ export const useStore = create<Store>((set, get) => {
       let sid = get().sessionId;
       if (!sid) sid = await get().newChat();
       if (!sid) return;
-      patchChat(sid, () => ({ running: true, error: null, lastRun: null, draft: { text: "", thinking: "", pendingTool: null } }));
+      patchChat(sid, () => ({ running: true, error: null, notices: [], lastRun: null, draft: { text: "", thinking: "", pendingTool: null } }));
       try {
         await api.send(sid, text, attachments, settings.provider, settings.model);
       } catch (e) {
@@ -491,7 +503,7 @@ export const useStore = create<Store>((set, get) => {
       if (ev.kind !== "text_delta" && ev.kind !== "thinking_delta") flushDeltas(sid);
       switch (ev.kind) {
         case "started":
-          patchChat(sid, () => ({ running: true, error: null, draft: { text: "", thinking: "", pendingTool: null } }));
+          patchChat(sid, () => ({ running: true, error: null, notices: [], draft: { text: "", thinking: "", pendingTool: null } }));
           break;
         case "text_delta":
           queueDelta(sid, "text", ev.text);
@@ -528,9 +540,16 @@ export const useStore = create<Store>((set, get) => {
         case "error":
           patchChat(sid, () => ({ error: ev.message }));
           break;
-        case "notice":
-          get().notify(ev.message);
+        case "notice": {
+          // Kept in the chat, not only in a toast that is gone in 3 seconds
+          // (and that would show over a different chat).
+          patchChat(sid, (c) => ({ notices: [...c.notices, ev.message].slice(-5) }));
+          if (get().sessionId !== sid) {
+            const title = get().sessions.find((x) => x.id === sid)?.title;
+            get().notify(title ? `${title}: ${ev.message}` : ev.message);
+          }
           break;
+        }
         case "done":
           patchChat(sid, () => ({
             running: false,

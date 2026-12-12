@@ -151,7 +151,13 @@ export function McpPane({ onEditing }: { onEditing: (editing: boolean) => void }
   const refresh = () => useStore.getState().refreshMcp();
 
   const openJson = async () => {
-    const { text, path } = await api.mcpConfig();
+    let got: { text: string; path: string };
+    try {
+      got = await api.mcpConfig();
+    } catch (e) {
+      return notify(String(e));
+    }
+    const { text, path } = got;
     setJson(text);
     setJsonPath(path);
     setJsonError(null);
@@ -183,7 +189,12 @@ export function McpPane({ onEditing }: { onEditing: (editing: boolean) => void }
   };
 
   const edit = async (name: string) => {
-    const raw = (await rawServers())[name] ?? {};
+    let raw: any;
+    try {
+      raw = (await rawServers())[name] ?? {};
+    } catch (e) {
+      return notify(String(e));
+    }
     setForm(formFrom(name, raw));
     setView("form");
   };
@@ -203,8 +214,12 @@ export function McpPane({ onEditing }: { onEditing: (editing: boolean) => void }
     if (open[name] === "logs") return setOpen((o) => ({ ...o, [name]: null }));
     setLogs((l) => ({ ...l, [name]: [] }));
     setOpen((o) => ({ ...o, [name]: "logs" }));
-    const got = await api.mcpLogs(name);
-    setLogs((l) => ({ ...l, [name]: got }));
+    try {
+      const got = await api.mcpLogs(name);
+      setLogs((l) => ({ ...l, [name]: got }));
+    } catch (e) {
+      setLogs((l) => ({ ...l, [name]: [`Couldn't read the log: ${e}`] }));
+    }
   };
 
   if (view === "json")
@@ -375,6 +390,7 @@ export function McpPane({ onEditing }: { onEditing: (editing: boolean) => void }
               <label className="switch" title={s.status === "disabled" ? "Turn on" : "Turn off"}>
                 <input
                   type="checkbox"
+                  aria-label={`${s.name} on`}
                   checked={s.status !== "disabled"}
                   onChange={async (e) => {
                     try {
@@ -415,7 +431,13 @@ export function McpPane({ onEditing }: { onEditing: (editing: boolean) => void }
               )}
               <div className="spacer" />
               {s.status !== "disabled" && (
-                <button className="icon-btn sm" title="Reconnect" onClick={() => void api.mcpRestart(s.name).then(refresh)}>
+                <button className="icon-btn sm" title="Reconnect" onClick={() =>
+                    void api
+                      .mcpRestart(s.name)
+                      .catch((e) => notify(String(e)))
+                      .then(refresh)
+                  }
+                >
                   <RotateCw size={13} />
                 </button>
               )}

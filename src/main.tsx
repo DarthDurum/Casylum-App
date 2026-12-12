@@ -2,6 +2,9 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import "@fontsource-variable/instrument-sans/standard.css";
 import "@fontsource-variable/geist-mono";
+// Reading face for chat text; the optical-size axis keeps small text sturdy.
+import "@fontsource-variable/inter/opsz.css";
+import "@fontsource-variable/inter/opsz-italic.css";
 import "./styles.css";
 import App from "./App";
 import { applyCachedTheme } from "./lib/themes";

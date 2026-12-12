@@ -52,7 +52,7 @@ function ScopeButton({ icon, label, onPick, hasFolder }: { icon: React.ReactNode
 }
 
 /** Skills page inside Settings: a list, and an editor for one skill. */
-export function SkillsPane({ onEditing }: { onEditing: (editing: boolean) => void }) {
+export function SkillsPane({ onEditing, onDirty }: { onEditing: (editing: boolean) => void; onDirty?: (dirty: boolean) => void }) {
   const project = useStore((s) => s.project) ?? undefined;
   const notify = useStore((s) => s.notify);
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -71,6 +71,7 @@ export function SkillsPane({ onEditing }: { onEditing: (editing: boolean) => voi
     void load();
   }, [project]);
   useEffect(() => onEditing(!!draft), [draft]);
+  useEffect(() => onDirty?.(dirty), [dirty]);
 
   const openSkill = async (s: Skill) => {
     try {
@@ -273,6 +274,7 @@ export function SkillsPane({ onEditing }: { onEditing: (editing: boolean) => voi
                 <label className="switch" onClick={(e) => e.stopPropagation()} title={s.enabled ? "On" : "Off"}>
                   <input
                     type="checkbox"
+                    aria-label={`${s.name} on`}
                     checked={s.enabled}
                     onChange={async (e) => {
                       try {

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Brain, Check, ChevronDown, Copy, FolderOpen, PanelRight, Paperclip, Pencil, RotateCcw, RotateCw, Trash2, TriangleAlert } from "lucide-react";
+import { Brain, Check, ChevronDown, Copy, FolderOpen, Info, PanelRight, Paperclip, Pencil, RotateCcw, RotateCw, Trash2, TriangleAlert } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Attachment, Message } from "../lib/api";
 import { basename } from "../lib/api";
@@ -208,6 +208,12 @@ function Conversation() {
             {chat.draft.pendingTool && <div className="pending-tool">Preparing {chat.draft.pendingTool.replace(/^mcp__[^_]+(?:_[^_]+)*?__/, "").replace(/_/g, " ")}…</div>}
           </div>
         )}
+        {chat.notices.map((n, i) => (
+          <div key={i} className="notice-note" role="status">
+            <Info size={15} />
+            <span>{n}</span>
+          </div>
+        ))}
         {chat.running && <WorkingLine waiting={Object.keys(chat.approvals).length > 0} />}
         {chat.error && <ErrorNote text={chat.error} />}
         {!chat.running && chat.lastRun && (

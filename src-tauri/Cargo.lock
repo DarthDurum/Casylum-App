@@ -493,6 +493,7 @@ dependencies = [
  "globset",
  "ignore",
  "keyring",
+ "libc",
  "parking_lot",
  "portable-pty",
  "regex",

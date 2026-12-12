@@ -357,8 +357,9 @@ function ConnectionForm({ p, autoFocus, onSaved }: { p: Provider; autoFocus?: bo
     setBusy(true);
     try {
       if (key.trim()) await api.setApiKey(p.id, key.trim());
-      if (urlField === "provider_urls") await update({ provider_urls: { ...settings.provider_urls, [p.id]: url.trim() } });
-      else if (urlField) await update({ [urlField]: url.trim() });
+      // A failed save already showed why; stop before saying it was saved.
+      if (urlField === "provider_urls" && !(await update({ provider_urls: { ...settings.provider_urls, [p.id]: url.trim() } }))) return;
+      if (urlField && urlField !== "provider_urls" && !(await update({ [urlField]: url.trim() }))) return;
       setKey("");
       await refresh();
       const list = await useStore.getState().loadModels(p.id, true);
@@ -515,7 +516,7 @@ function CustomProviderForm({ existing, done }: { existing?: CustomProvider; don
         models: parseModelIds(modelText),
       };
       const custom_providers = existing ? list.map((c) => (c.id === entry.id ? entry : c)) : [...list, entry];
-      await update({ custom_providers });
+      if (!(await update({ custom_providers }))) throw new Error("Couldn't save this provider. Try again.");
       if (key.trim()) await api.setApiKey(entry.id, key.trim());
       await refresh();
       const models = await useStore.getState().loadModels(entry.id, true);

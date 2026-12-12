@@ -301,7 +301,12 @@ fn agent_decide(st: State<'_, App>, request_id: String, decision: Decision) {
 }
 
 #[tauri::command]
-fn revert_run(session_id: String, run_id: String) -> Res<Vec<String>> {
+fn revert_run(st: State<'_, App>, session_id: String, run_id: String) -> Res<Vec<String>> {
+    // Undoing while the chat works would put files back under the agent's
+    // feet, and its next save would forget that the run was undone.
+    if st.agent.running.lock().contains_key(&session_id) {
+        return Err("Wait for this chat to finish before undoing.".into());
+    }
     agent::revert_run(&session_id, &run_id).map_err(e)
 }
 

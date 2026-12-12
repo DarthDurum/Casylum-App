@@ -465,27 +465,88 @@ async fn run_command(input: &Value, ctx: &ToolCtx<'_>) -> Result<ToolOutput> {
         c.arg("-lc").arg(cmd);
         c
     };
-    c.current_dir(ctx.root).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    c.current_dir(ctx.root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    // Its own process group, so stopping it also stops what it started.
+    #[cfg(unix)]
+    c.process_group(0);
     let started = std::time::Instant::now();
-    let out = match tokio::time::timeout(Duration::from_secs(secs), c.output()).await {
+    let mut job = Job { child: c.spawn()?, finished: false };
+    let mut stdout = job.child.stdout.take();
+    let mut stderr = job.child.stderr.take();
+    let collect = async {
+        let (status, out, err) = tokio::join!(job.child.wait(), read_all(stdout.as_mut()), read_all(stderr.as_mut()));
+        status.map(|s| (s, out, err))
+    };
+    let (status, out, err) = match tokio::time::timeout(Duration::from_secs(secs), collect).await {
         Ok(r) => r?,
+        // Dropping `job` stops the command and everything it started.
         Err(_) => return Ok(ToolOutput { content: format!("Command timed out after {secs}s and was stopped."), is_error: true, meta: None }),
     };
-    let mut text = String::from_utf8_lossy(&out.stdout).to_string();
-    let err = String::from_utf8_lossy(&out.stderr);
+    // It ended on its own: leave anything it started in the background alone.
+    job.finished = true;
+    let mut text = String::from_utf8_lossy(&out).to_string();
+    let err = String::from_utf8_lossy(&err);
     if !err.trim().is_empty() {
         if !text.is_empty() {
             text.push('\n');
         }
         text.push_str(&err);
     }
-    let code = out.status.code().unwrap_or(-1);
+    let code = status.code().unwrap_or(-1);
     let body = truncate(text, MAX_OUTPUT);
     Ok(ToolOutput {
         content: format!("Exit code {code}\n{body}"),
-        is_error: !out.status.success(),
+        is_error: !status.success(),
         meta: Some(json!({"kind": "command", "exit_code": code, "duration_ms": started.elapsed().as_millis() as u64})),
     })
+}
+
+/// A running command. Dropped before it finishes (Stop, or a timeout), it
+/// stops the whole tree: killing only the shell would leave `npm test`, a dev
+/// server or a build running in the background with no way to stop it.
+struct Job {
+    child: tokio::process::Child,
+    finished: bool,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        let Some(pid) = self.child.id() else { return };
+        #[cfg(unix)]
+        // SAFETY: plain syscall; the group was created for this command.
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // Runs before `kill_on_drop` ends cmd itself, while the tree can
+            // still be found from it.
+            let _ = std::process::Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &pid.to_string()])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                .status();
+        }
+    }
+}
+
+async fn read_all<R: tokio::io::AsyncRead + Unpin>(r: Option<&mut R>) -> Vec<u8> {
+    use tokio::io::AsyncReadExt;
+    let mut buf = vec![];
+    if let Some(r) = r {
+        let _ = r.read_to_end(&mut buf).await;
+    }
+    buf
 }
 
 /// Restore every file captured in a checkpoint. Returns the paths restored.
@@ -582,6 +643,28 @@ mod tests {
         let out = run("run_command", &json!({"command": "echo hi && exit 3"}), &mut ctx).await;
         assert!(out.is_error);
         assert!(out.content.contains("Exit code 3") && out.content.contains("hi"), "{}", out.content);
+    }
+
+    /// Stop drops the tool call: what the command started must end with it.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn stopping_a_command_stops_what_it_started() {
+        let alive = |pid: &str| {
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(false, |st| {
+                // A killed process may linger as a zombie until it is reaped.
+                st.rsplit(") ").next().map_or(false, |rest| !rest.starts_with('Z'))
+            })
+        };
+        let root = tmp();
+        let mut cp = Checkpoint::new();
+        let disabled: Vec<String> = vec![];
+        let mut ctx = ToolCtx { root: &root, unrestricted: false, disabled_skills: &disabled, checkpoint: &mut cp };
+        let input = json!({"command": "sleep 30 & echo $! > child.pid; wait", "timeout_secs": 60});
+        let call = run("run_command", &input, &mut ctx);
+        assert!(tokio::time::timeout(Duration::from_millis(1500), call).await.is_err());
+        let pid = std::fs::read_to_string(root.join("child.pid")).unwrap().trim().to_string();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!alive(&pid), "the background sleep kept running");
     }
 
     #[test]

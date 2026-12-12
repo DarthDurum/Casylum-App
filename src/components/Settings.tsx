@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { useStore } from "../store";
 import { Modal } from "./Modal";
@@ -28,26 +28,42 @@ export function SettingsModal() {
   const setTab = (t: SettingsTab) => useStore.setState({ settingsTab: t });
   // Skill and JSON editors fill the page instead of scrolling with it.
   const [flush, setFlush] = useState(false);
+  // A skill with unsaved edits: closing Settings or changing tabs asks for the
+  // same action again within 3 seconds, like the other two-step buttons.
+  const unsaved = useRef(false);
+  const warnedAt = useRef(0);
+  const leave = (go: () => void) => {
+    if (unsaved.current && Date.now() - warnedAt.current > 3000) {
+      warnedAt.current = Date.now();
+      useStore.getState().notify("This skill has unsaved changes. Save it, or do that again to discard them.");
+      return;
+    }
+    unsaved.current = false;
+    go();
+  };
 
   return (
-    <Modal title="Settings" onClose={() => setModal(null)} wide>
+    <Modal title="Settings" onClose={() => leave(() => setModal(null))} wide>
       <div className="settings">
         <nav className="settings-nav">
           {TABS.map(([t, label]) => (
             <button
               key={t}
               className={tab === t ? "on" : ""}
-              onClick={() => {
-                setFlush(false);
-                setTab(t);
-              }}
+              onClick={() =>
+                t !== tab &&
+                leave(() => {
+                  setFlush(false);
+                  setTab(t);
+                })
+              }
             >
               {label}
             </button>
           ))}
         </nav>
         <div className={`settings-main ${flush && (tab === "skills" || tab === "mcp") ? "flush" : ""}`}>
-          {tab === "skills" && <SkillsPane onEditing={setFlush} />}
+          {tab === "skills" && <SkillsPane onEditing={setFlush} onDirty={(d) => (unsaved.current = d)} />}
           {tab === "mcp" && <McpPane onEditing={setFlush} />}
           {tab === "plugins" && <PluginsPane />}
           {tab === "providers" && <ProvidersPane />}
@@ -193,6 +209,29 @@ function AppearancePane() {
           ))}
         </div>
         <small className="muted small field-note">The sun and moon button in the sidebar (Ctrl+Shift+L) switches between the light and dark version of your theme.</small>
+      </label>
+      <label>
+        <span>Chat text size</span>
+        <div className="seg">
+          {(
+            [
+              ["small", "Small"],
+              ["default", "Default"],
+              ["large", "Large"],
+              ["larger", "Larger"],
+            ] as const
+          ).map(([v, l]) => (
+            <button key={v} className={(settings.chat_text ?? "default") === v ? "on" : ""} onClick={() => update({ chat_text: v })}>
+              {l}
+            </button>
+          ))}
+        </div>
+        <div className="md text-sample">
+          <p>
+            Messages, the message box and the thought process use this size. Pick the one you can read for a long time without
+            straining: <code className="inline">ılıİ 0O 1lI</code>
+          </p>
+        </div>
       </label>
       <div className="form-field">
         <span>Theme</span>

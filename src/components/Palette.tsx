@@ -99,7 +99,7 @@ export function Palette() {
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") (e.preventDefault(), setI((x) => Math.min(x + 1, filtered.length - 1)));
               else if (e.key === "ArrowUp") (e.preventDefault(), setI((x) => Math.max(x - 1, 0)));
-              else if (e.key === "Enter") (e.preventDefault(), run(filtered[i]));
+              else if (e.key === "Enter" && !e.nativeEvent.isComposing) (e.preventDefault(), run(filtered[i]));
               else if (e.key === "Escape") st().setModal(null);
             }}
           />
