@@ -20,7 +20,7 @@ When the chat column is narrower than 600px, token usage hides and the composer 
 
 Soft graphite neutrals with a faint violet cast and one periwinkle accent. Neither variant uses pure black or pure white: the dark background is lifted and its text slightly softened, and the light background is off-white, to keep glare down in long sessions. Tokens are defined on `[data-theme]` in `src/styles.css`, and every component reads them.
 
-This is the default **Casylum** theme. Ten more themes (Catppuccin, Gruvbox, Nord, Solarized, Tokyo Night, Rosé Pine, One, GitHub, Everforest, Dracula) live in `src/lib/themes.ts`, each with a dark and a light variant; they override the same tokens inline on `<html>`. The appearance setting (Dark, Light or Match system) and the sidebar's sun/moon button pick the variant of whichever theme is selected. New themes must keep `--muted` at 4.5:1 on `--bg` and `--canvas`.
+This is the default **Casylum** theme. Twelve more themes (Claude, Claude Blue, Catppuccin, Gruvbox, Nord, Solarized, Tokyo Night, Rosé Pine, One, GitHub, Everforest, Dracula) live in `src/lib/themes.ts`, each with a dark and a light variant (Claude Blue is Claude's warm neutrals with the Casylum periwinkle accent); they override the same tokens inline on `<html>`. The appearance setting (Dark, Light or Match system) and the sidebar's sun/moon button pick the variant of whichever theme is selected. New themes must keep `--muted` at 4.5:1 on `--bg` and `--canvas`.
 
 | Token | Dark | Light | Use |
 | --- | --- | --- | --- |
@@ -37,7 +37,7 @@ Status colours keep fixed meanings: `--mint` for done and added lines, `--rose` 
 ## Type
 
 - **Instrument Sans** (variable, weights 400 to 700, widths 75% to 100%) for UI text: chrome is 13 to 14px.
-- **Inter** for reading: messages, the composer and the thought process. Chat text is 16px with 1.72 line height by default; Settings > Appearance offers Small (15px), Large (17.5px) and Larger (19px) through `--chat-size`. The wordmark and headings use a condensed width (80 to 90%) to give them a voice without needing a second family.
+- **Inter** for reading: messages, the composer and the thought process. Chat text is 14px with 1.68 line height by default; Settings > Appearance offers Small (13px), Large (15.5px) and Larger (17px) through `--chat-size`. The wordmark and headings use a condensed width (80 to 90%) to give them a voice without needing a second family.
 - **Geist Mono** for code, paths, diffs, key caps and the terminal.
 - Section labels are in sentence case. Don't use tracked all-caps labels.
 
