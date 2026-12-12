@@ -124,7 +124,8 @@ export default function App() {
     <div className={`app ${panelOpen ? "with-panel" : ""}`}>
       <Rail />
       <Chat />
-      {panelOpen && <ContextPanel />}
+      {/* Hidden, not unmounted: closing the panel must not kill the terminal's shell. */}
+      <ContextPanel hidden={!panelOpen} />
       {modal === "settings" && <SettingsModal />}
       {modal === "project" && <ProjectModal />}
       {modal === "palette" && <Palette />}

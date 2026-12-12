@@ -66,7 +66,8 @@ export const useUpdates = create<UpdateStore>((set, get) => {
         if (update && auto) await download(update);
       } catch (e) {
         // Offline or no release yet: stay quiet unless the user asked.
-        set({ status: manual ? "error" : get().update ? "available" : "idle", error: String(e) });
+        // A download that failed in auto mode must show, or the update never comes.
+        set({ status: manual || (auto && get().update) ? "error" : get().update ? "available" : "idle", error: String(e) });
       }
     },
 

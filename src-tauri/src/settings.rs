@@ -56,6 +56,8 @@ pub struct Settings {
     pub long_context: String,
     /// Input tokens at which `long_context` kicks in (50,000 at least).
     pub long_context_at: u32,
+    /// Chat text size: "small", "default", "large" or "larger".
+    pub chat_text: String,
 }
 
 /// A user-added OpenAI-compatible provider. Its key lives in the keychain
@@ -93,6 +95,7 @@ impl Default for Settings {
             cache_keepalive_min: 15,
             long_context: "off".into(),
             long_context_at: 150_000,
+            chat_text: "default".into(),
         }
     }
 }

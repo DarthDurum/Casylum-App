@@ -244,12 +244,18 @@ function SessionRow({ s, active, running, asking, folderTag }: { s: SessionSumma
   const st = useStore.getState;
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(s.title);
+  // Enter and Escape end the edit, and then the box loses focus too: only the
+  // first of those may decide, or Escape would save through the blur.
+  const ended = useRef(false);
   const startRename = () => {
     if (running) return st().notify("Wait for this chat to finish before renaming it.");
+    ended.current = false;
     setName(s.title);
     setRenaming(true);
   };
   const finishRename = (save: boolean) => {
+    if (ended.current) return;
+    ended.current = true;
     setRenaming(false);
     if (save && name.trim() && name.trim() !== s.title) void st().renameSession(s.id, name);
   };

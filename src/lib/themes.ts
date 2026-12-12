@@ -33,13 +33,13 @@ export const THEMES: Theme[] = [
     name: "Casylum",
     variants: ["Dark", "Light"],
     // Mirrors styles.css; used for the previews in Settings.
-    dark: t("#15161a", "#1a1b20", "#17181c", "#202128", "#26272f", "#2c2d36", "#2a2b33", "#373945",
-      "#e4e5ea", "#b1b3be", "#858894", "#a3a8f0", "#8fd3dc", "#15172e",
-      "#7fd1a8", "#f09a9a", "#8cbaf2", "#e6c27a",
+    dark: t("#17181d", "#1c1d23", "#191a1f", "#23242b", "#292a32", "#2f3039", "#2d2e37", "#3a3c48",
+      "#dcdee6", "#bcbfcb", "#9a9dab", "#a7acf2", "#8fd3dc", "#15172e",
+      "#86d4ae", "#f0a0a0", "#8cbaf2", "#e3c17f",
       "#b4b8f5", "#a3d6b2", "#e6c27a", "#8cc4f2", "#d9aef0", "#c8ccd8"),
-    light: t("#eff0f3", "#fafafb", "#f4f5f7", "#ffffff", "#f0f1f4", "#e8e9ee", "#e3e4e9", "#d2d4dc",
-      "#1e2027", "#4a4d59", "#666977", "#5a60c8", "#2a8f9c", "#ffffff",
-      "#237a50", "#c94848", "#2e6bc4", "#976c08",
+    light: t("#e9eaef", "#f4f4f7", "#eeeff3", "#fbfbfc", "#ebecf0", "#e3e4ea", "#dddee5", "#cccfd8",
+      "#25272f", "#43464f", "#5c5f6c", "#5257c0", "#2a8f9c", "#ffffff",
+      "#1f6f49", "#b33b3b", "#2e6bc4", "#8a6207",
       "#5a60c8", "#2f7a4c", "#93600a", "#2763b0", "#8d3aa8", "#434a5e"),
   },
   {
@@ -206,11 +206,26 @@ export function applyTheme(themeId: string | undefined, appearance: string | und
   window.dispatchEvent(new Event("casylum-theme"));
 }
 
-/** Applies the theme from the last session, before settings arrive. */
+export type TextSize = "small" | "default" | "large" | "larger";
+
+/** Sets how large chat text is (messages, the composer, thinking). */
+export function applyTextSize(size: string | undefined) {
+  const s = size === "small" || size === "large" || size === "larger" ? size : "default";
+  if (s === "default") delete document.documentElement.dataset.text;
+  else document.documentElement.dataset.text = s;
+  try {
+    localStorage.setItem("text-size", s);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** Applies the theme and text size from the last session, before settings arrive. */
 export function applyCachedTheme() {
   try {
     const c = JSON.parse(localStorage.getItem("theme") ?? "null");
     if (c) applyTheme(c.theme, c.appearance);
+    applyTextSize(localStorage.getItem("text-size") ?? undefined);
   } catch {
     /* first launch */
   }

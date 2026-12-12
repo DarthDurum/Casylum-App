@@ -2,6 +2,7 @@
 // the UI only ever sees whether a key exists and a masked hint.
 import { invoke } from "@tauri-apps/api/core";
 import type { ModelList } from "./models";
+import type { TextSize } from "./themes";
 
 export type Role = "user" | "assistant";
 
@@ -59,6 +60,8 @@ export interface Settings {
   long_context: LongContextMode;
   /** Input tokens at which `long_context` kicks in. */
   long_context_at: number;
+  /** Chat text size: "small", "default", "large" or "larger". */
+  chat_text?: TextSize;
 }
 
 export type LongContextMode = "off" | "clear_tools" | "compact";
