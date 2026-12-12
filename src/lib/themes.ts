@@ -17,7 +17,7 @@ type Key = (typeof KEYS)[number];
 type Tokens = Record<Key, string>;
 
 /** Optional extras a theme can set; without them the CSS falls back to the accent. */
-const EXTRA_KEYS = ["link", "bubble", "bubble-ink"] as const;
+const EXTRA_KEYS = ["link", "bubble", "bubble-ink", "accent-soft", "accent-soft-strong"] as const;
 type Extra = Partial<Record<(typeof EXTRA_KEYS)[number], string>>;
 
 export interface Theme {
@@ -27,7 +27,7 @@ export interface Theme {
   variants: [dark: string, light: string];
   dark: Tokens;
   light: Tokens;
-  /** Link colour and the colours of your own message bubble, per variant. */
+  /** Link colour, your own message bubble, and the soft hover/selection tint, per variant. */
   extra?: { dark: Extra; light: Extra };
 }
 
@@ -52,19 +52,32 @@ export const THEMES: Theme[] = [
     id: "claude",
     name: "Claude",
     variants: ["Dark", "Light"],
-    // Quiet neutral greys with a faint warm cast. Terracotta appears only as an
-    // accent (your own messages, the send button, selection, focus); links are blue.
-    dark: t("#1f1f1e", "#1a1a19", "#1d1d1c", "#2a2a28", "#302f2d", "#383735", "#2e2e2c", "#3f3e3b",
-      "#ecebe7", "#c8c6c0", "#a8a69f", "#e68b64", "#b8573a", "#1a1a19",
+    // Plain, colourless greys. Terracotta appears only as an accent (your own
+    // messages, the send button, the selected item, focus); links are blue and
+    // hover and selection tints are grey, not orange.
+    dark: t("#1f1f1f", "#1a1a1a", "#1d1d1d", "#2b2b2b", "#303030", "#383838", "#2e2e2e", "#3f3f3f",
+      "#e6e6e6", "#c4c4c4", "#a8a8a8", "#e68b64", "#8c8c8c", "#1a1a1a",
       "#8fc79a", "#eb9d92", "#82b4ea", "#e2b76e",
-      "#dc9a7c", "#a8c98c", "#e2b76e", "#8fb6e6", "#c9a3d9", "#cfcdc6"),
-    light: t("#f0efea", "#faf9f6", "#f4f3ef", "#fdfdfb", "#f0efea", "#e8e7e1", "#e6e4dd", "#d6d4cc",
-      "#262624", "#4a4945", "#67655f", "#a64828", "#c96a46", "#ffffff",
+      "#b8acec", "#a8c98c", "#e2b76e", "#82b4ea", "#dba9cf", "#d0d0d0"),
+    light: t("#f0f0f0", "#fafafa", "#f4f4f4", "#fdfdfd", "#efefef", "#e7e7e7", "#e4e4e4", "#d4d4d4",
+      "#242424", "#474747", "#666666", "#a64828", "#8a8a8a", "#ffffff",
       "#33683d", "#a53731", "#2f62a8", "#785609",
-      "#a5462a", "#41683a", "#7c520e", "#2f62a8", "#814689", "#4a4945"),
+      "#6a4bb0", "#41683a", "#7c520e", "#2f62a8", "#8a3f7a", "#474747"),
     extra: {
-      dark: { link: "#82b4ea", bubble: "#5a2816", "bubble-ink": "#f5ede8" },
-      light: { link: "#2f62a8", bubble: "#f3dfd5", "bubble-ink": "#2e1b12" },
+      dark: {
+        link: "#82b4ea",
+        bubble: "#5a2816",
+        "bubble-ink": "#f2f2f2",
+        "accent-soft": "rgba(255, 255, 255, 0.06)",
+        "accent-soft-strong": "rgba(255, 255, 255, 0.14)",
+      },
+      light: {
+        link: "#2f62a8",
+        bubble: "#f3dfd5",
+        "bubble-ink": "#2e1b12",
+        "accent-soft": "rgba(0, 0, 0, 0.045)",
+        "accent-soft-strong": "rgba(0, 0, 0, 0.11)",
+      },
     },
   },
   {
@@ -72,17 +85,29 @@ export const THEMES: Theme[] = [
     name: "Claude Blue",
     variants: ["Dark", "Light"],
     // The Claude theme with Casylum's periwinkle wherever Claude uses terracotta.
-    dark: t("#1f1f1e", "#1a1a19", "#1d1d1c", "#2a2a28", "#302f2d", "#383735", "#2e2e2c", "#3f3e3b",
-      "#ecebe7", "#c8c6c0", "#a8a69f", "#a7acf2", "#7c82d6", "#15172e",
+    dark: t("#1f1f1f", "#1a1a1a", "#1d1d1d", "#2b2b2b", "#303030", "#383838", "#2e2e2e", "#3f3f3f",
+      "#e6e6e6", "#c4c4c4", "#a8a8a8", "#a7acf2", "#8c8c8c", "#15172e",
       "#8fc79a", "#eb9d92", "#82b4ea", "#e2b76e",
-      "#b4b8f5", "#a8c98c", "#e2b76e", "#8fb6e6", "#c9a3d9", "#cfcdc6"),
-    light: t("#f0efea", "#faf9f6", "#f4f3ef", "#fdfdfb", "#f0efea", "#e8e7e1", "#e6e4dd", "#d6d4cc",
-      "#262624", "#4a4945", "#67655f", "#5257c0", "#6b70cf", "#ffffff",
+      "#b8acec", "#a8c98c", "#e2b76e", "#82b4ea", "#dba9cf", "#d0d0d0"),
+    light: t("#f0f0f0", "#fafafa", "#f4f4f4", "#fdfdfd", "#efefef", "#e7e7e7", "#e4e4e4", "#d4d4d4",
+      "#242424", "#474747", "#666666", "#5257c0", "#8a8a8a", "#ffffff",
       "#33683d", "#a53731", "#2f62a8", "#785609",
-      "#5257c0", "#41683a", "#7c520e", "#2f62a8", "#814689", "#4a4945"),
+      "#6a4bb0", "#41683a", "#7c520e", "#2f62a8", "#8a3f7a", "#474747"),
     extra: {
-      dark: { link: "#82b4ea", bubble: "#2e3163", "bubble-ink": "#eceefa" },
-      light: { link: "#2f62a8", bubble: "#e2e3f6", "bubble-ink": "#1c1e3a" },
+      dark: {
+        link: "#82b4ea",
+        bubble: "#2e3163",
+        "bubble-ink": "#eceefa",
+        "accent-soft": "rgba(255, 255, 255, 0.06)",
+        "accent-soft-strong": "rgba(255, 255, 255, 0.14)",
+      },
+      light: {
+        link: "#2f62a8",
+        bubble: "#e2e3f6",
+        "bubble-ink": "#1c1e3a",
+        "accent-soft": "rgba(0, 0, 0, 0.045)",
+        "accent-soft-strong": "rgba(0, 0, 0, 0.11)",
+      },
     },
   },
   {
