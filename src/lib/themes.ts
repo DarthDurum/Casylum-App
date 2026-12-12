@@ -16,6 +16,10 @@ const KEYS = [
 type Key = (typeof KEYS)[number];
 type Tokens = Record<Key, string>;
 
+/** Optional extras a theme can set; without them the CSS falls back to the accent. */
+const EXTRA_KEYS = ["link", "bubble", "bubble-ink"] as const;
+type Extra = Partial<Record<(typeof EXTRA_KEYS)[number], string>>;
+
 export interface Theme {
   id: string;
   name: string;
@@ -23,6 +27,8 @@ export interface Theme {
   variants: [dark: string, light: string];
   dark: Tokens;
   light: Tokens;
+  /** Link colour and the colours of your own message bubble, per variant. */
+  extra?: { dark: Extra; light: Extra };
 }
 
 const t = (...v: string[]): Tokens => Object.fromEntries(KEYS.map((k, i) => [k, v[i]])) as Tokens;
@@ -46,29 +52,38 @@ export const THEMES: Theme[] = [
     id: "claude",
     name: "Claude",
     variants: ["Dark", "Light"],
-    // Warm paper and stone neutrals with a terracotta accent.
-    dark: t("#1c1b19", "#252422", "#21201e", "#2c2b28", "#32312e", "#393835", "#353431", "#45433e",
-      "#e9e6dd", "#ccc8bd", "#a6a297", "#e48f70", "#eab38a", "#1f1712",
-      "#93c89c", "#eb9d92", "#93b8e3", "#e2b76e",
-      "#e69a78", "#abc98c", "#e2b76e", "#93b8e3", "#cba6da", "#d2cec3"),
-    light: t("#ebe7dd", "#f5f2ea", "#efebe2", "#fbf9f4", "#ece8de", "#e4dfd4", "#e1dccf", "#cfc9bb",
-      "#2a2925", "#48463f", "#67635a", "#9f4629", "#d08a5a", "#ffffff",
-      "#33683d", "#a53731", "#33649f", "#785609",
-      "#9c4528", "#41683a", "#7c520e", "#33649f", "#814689", "#48463f"),
+    // Quiet neutral greys with a faint warm cast. Terracotta appears only as an
+    // accent (your own messages, the send button, selection, focus); links are blue.
+    dark: t("#1f1f1e", "#1a1a19", "#1d1d1c", "#2a2a28", "#302f2d", "#383735", "#2e2e2c", "#3f3e3b",
+      "#ecebe7", "#c8c6c0", "#a8a69f", "#e68b64", "#b8573a", "#1a1a19",
+      "#8fc79a", "#eb9d92", "#82b4ea", "#e2b76e",
+      "#dc9a7c", "#a8c98c", "#e2b76e", "#8fb6e6", "#c9a3d9", "#cfcdc6"),
+    light: t("#f0efea", "#faf9f6", "#f4f3ef", "#fdfdfb", "#f0efea", "#e8e7e1", "#e6e4dd", "#d6d4cc",
+      "#262624", "#4a4945", "#67655f", "#a64828", "#c96a46", "#ffffff",
+      "#33683d", "#a53731", "#2f62a8", "#785609",
+      "#a5462a", "#41683a", "#7c520e", "#2f62a8", "#814689", "#4a4945"),
+    extra: {
+      dark: { link: "#82b4ea", bubble: "#5a2816", "bubble-ink": "#f5ede8" },
+      light: { link: "#2f62a8", bubble: "#f3dfd5", "bubble-ink": "#2e1b12" },
+    },
   },
   {
     id: "claude-blue",
     name: "Claude Blue",
     variants: ["Dark", "Light"],
-    // The Claude theme's warm neutrals with Casylum's periwinkle accent.
-    dark: t("#1c1b19", "#252422", "#21201e", "#2c2b28", "#32312e", "#393835", "#353431", "#45433e",
-      "#e9e6dd", "#ccc8bd", "#a6a297", "#a7acf2", "#8fd3dc", "#15172e",
-      "#93c89c", "#eb9d92", "#93b8e3", "#e2b76e",
-      "#b4b8f5", "#abc98c", "#e2b76e", "#93b8e3", "#cba6da", "#d2cec3"),
-    light: t("#ebe7dd", "#f5f2ea", "#efebe2", "#fbf9f4", "#ece8de", "#e4dfd4", "#e1dccf", "#cfc9bb",
-      "#2a2925", "#48463f", "#67635a", "#5257c0", "#2a8f9c", "#ffffff",
-      "#33683d", "#a53731", "#33649f", "#785609",
-      "#5257c0", "#41683a", "#7c520e", "#33649f", "#814689", "#48463f"),
+    // The Claude theme with Casylum's periwinkle wherever Claude uses terracotta.
+    dark: t("#1f1f1e", "#1a1a19", "#1d1d1c", "#2a2a28", "#302f2d", "#383735", "#2e2e2c", "#3f3e3b",
+      "#ecebe7", "#c8c6c0", "#a8a69f", "#a7acf2", "#7c82d6", "#15172e",
+      "#8fc79a", "#eb9d92", "#82b4ea", "#e2b76e",
+      "#b4b8f5", "#a8c98c", "#e2b76e", "#8fb6e6", "#c9a3d9", "#cfcdc6"),
+    light: t("#f0efea", "#faf9f6", "#f4f3ef", "#fdfdfb", "#f0efea", "#e8e7e1", "#e6e4dd", "#d6d4cc",
+      "#262624", "#4a4945", "#67655f", "#5257c0", "#6b70cf", "#ffffff",
+      "#33683d", "#a53731", "#2f62a8", "#785609",
+      "#5257c0", "#41683a", "#7c520e", "#2f62a8", "#814689", "#4a4945"),
+    extra: {
+      dark: { link: "#82b4ea", bubble: "#2e3163", "bubble-ink": "#eceefa" },
+      light: { link: "#2f62a8", bubble: "#e2e3f6", "bubble-ink": "#1c1e3a" },
+    },
   },
   {
     id: "catppuccin",
@@ -223,6 +238,11 @@ export function applyTheme(themeId: string | undefined, appearance: string | und
   for (const k of KEYS) {
     if (theme.id === "casylum") root.style.removeProperty(`--${k}`);
     else root.style.setProperty(`--${k}`, theme[mode][k]);
+  }
+  for (const k of EXTRA_KEYS) {
+    const v = theme.extra?.[mode][k];
+    if (v) root.style.setProperty(`--${k}`, v);
+    else root.style.removeProperty(`--${k}`);
   }
   applied = { theme: theme.id, appearance: appearance ?? "dark" };
   try {
