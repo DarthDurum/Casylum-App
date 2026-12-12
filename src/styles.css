@@ -8,8 +8,8 @@
      eyes less than the display face used for the interface. */
   --read: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, system-ui, -apple-system, sans-serif;
   /* Chat text size, set in Settings > Appearance. */
-  --chat-size: 16px;
-  --chat-leading: 1.72;
+  --chat-size: 14px;
+  --chat-leading: 1.68;
   --radius: 10px;
   --radius-sm: 7px;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
@@ -18,14 +18,16 @@
 }
 
 html[data-text="small"] {
-  --chat-size: 15px;
-  --chat-leading: 1.68;
+  --chat-size: 13px;
+  --chat-leading: 1.62;
 }
 html[data-text="large"] {
-  --chat-size: 17.5px;
+  --chat-size: 15.5px;
+  --chat-leading: 1.7;
 }
 html[data-text="larger"] {
-  --chat-size: 19px;
+  --chat-size: 17px;
+  --chat-leading: 1.72;
 }
 
 /* Casylum dark: the background is lifted off near-black and the body text is
@@ -1093,7 +1095,7 @@ kbd {
   padding: 12px 14px;
   overflow-x: auto;
   font-family: var(--mono);
-  font-size: calc(var(--chat-size) - 2.5px);
+  font-size: calc(var(--chat-size) - 1.5px);
   line-height: 1.65;
 }
 

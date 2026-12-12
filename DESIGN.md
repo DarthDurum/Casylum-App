@@ -37,7 +37,7 @@ Status colours keep fixed meanings: `--mint` for done and added lines, `--rose` 
 ## Type
 
 - **Instrument Sans** (variable, weights 400 to 700, widths 75% to 100%) for UI text: chrome is 13 to 14px.
-- **Inter** for reading: messages, the composer and the thought process. Chat text is 16px with 1.72 line height by default; Settings > Appearance offers Small (15px), Large (17.5px) and Larger (19px) through `--chat-size`. The wordmark and headings use a condensed width (80 to 90%) to give them a voice without needing a second family.
+- **Inter** for reading: messages, the composer and the thought process. Chat text is 14px with 1.68 line height by default; Settings > Appearance offers Small (13px), Large (15.5px) and Larger (17px) through `--chat-size`. The wordmark and headings use a condensed width (80 to 90%) to give them a voice without needing a second family.
 - **Geist Mono** for code, paths, diffs, key caps and the terminal.
 - Section labels are in sentence case. Don't use tracked all-caps labels.
 
