@@ -42,16 +42,42 @@ export function TerminalView({ cwd, visible }: { cwd: string; visible: boolean }
     fit.fit();
 
     let disposed = false;
+    // Set when the shell has exited: the next key starts a new one.
+    let exited = false;
     const unlisten: Array<() => void> = [];
+    const start = async () => {
+      try {
+        const id = await api.ptySpawn(cwd, term.cols, term.rows);
+        if (disposed) return void api.ptyKill(id);
+        idRef.current = id;
+        exited = false;
+      } catch (e) {
+        exited = true;
+        term.write(`\r\n\x1b[31mCouldn't start a shell: ${e}\x1b[0m\r\n\x1b[2mPress any key to try again.\x1b[0m\r\n`);
+      }
+    };
     (async () => {
-      const id = await api.ptySpawn(cwd, term.cols, term.rows);
-      if (disposed) return void api.ptyKill(id);
-      idRef.current = id;
-      unlisten.push(await listen<{ id: string; data: string }>("pty-output", (e) => e.payload.id === id && term.write(e.payload.data)));
-      unlisten.push(await listen<{ id: string }>("pty-exit", (e) => e.payload.id === id && term.write("\r\n\x1b[2m[process exited]\x1b[0m\r\n")));
-      term.onData((d) => void api.ptyWrite(id, d));
-      term.onResize(({ cols, rows }) => void api.ptyResize(id, cols, rows));
+      unlisten.push(await listen<{ id: string; data: string }>("pty-output", (e) => e.payload.id === idRef.current && term.write(e.payload.data)));
+      unlisten.push(
+        await listen<{ id: string }>("pty-exit", (e) => {
+          if (e.payload.id !== idRef.current) return;
+          exited = true;
+          void api.ptyKill(e.payload.id);
+          idRef.current = null;
+          term.write("\r\n\x1b[2m[process exited, press any key to start a new shell]\x1b[0m\r\n");
+        }),
+      );
+      if (disposed) return unlisten.forEach((u) => u());
+      await start();
     })();
+    term.onData((d) => {
+      if (exited) {
+        exited = false;
+        term.reset();
+        void start();
+      } else if (idRef.current) void api.ptyWrite(idRef.current, d);
+    });
+    term.onResize(({ cols, rows }) => idRef.current && void api.ptyResize(idRef.current, cols, rows));
 
     const ro = new ResizeObserver(() => {
       try {

@@ -5,7 +5,7 @@
 use crate::mcp::Manager;
 use crate::providers::{self, TurnRequest};
 use crate::settings::{self, PermissionMode};
-use crate::tools::{self, Checkpoint, Risk, ToolCtx};
+use crate::tools::{self, Checkpoint, Original, Risk, ToolCtx};
 use crate::types::*;
 use anyhow::{anyhow, Result};
 use parking_lot::Mutex;
@@ -23,10 +23,52 @@ const MAX_STEPS: usize = 200;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Run {
     pub id: String,
+    /// Text files as they were before the run; `None`: the run created it.
     #[serde(default)]
     pub files: HashMap<String, Option<String>>,
+    /// Files that weren't valid UTF-8, as base64.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub binary: HashMap<String, String>,
     #[serde(default)]
     pub reverted: bool,
+}
+
+impl Run {
+    fn new(id: &str, checkpoint: &Checkpoint) -> Self {
+        use base64::Engine;
+        let mut files = HashMap::new();
+        let mut binary = HashMap::new();
+        for (path, orig) in checkpoint {
+            let path = path.to_string_lossy().to_string();
+            match orig {
+                Original::Missing => {
+                    files.insert(path, None);
+                }
+                Original::Text(t) => {
+                    files.insert(path, Some(t.clone()));
+                }
+                Original::Bytes(b) => {
+                    binary.insert(path, base64::engine::general_purpose::STANDARD.encode(b));
+                }
+            }
+        }
+        Run { id: id.to_string(), files, binary, reverted: false }
+    }
+
+    fn checkpoint(&self) -> Checkpoint {
+        use base64::Engine;
+        let mut cp: Checkpoint = self.files.iter().map(|(k, v)| (PathBuf::from(k), v.clone().map_or(Original::Missing, Original::Text))).collect();
+        for (k, v) in &self.binary {
+            if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(v) {
+                cp.insert(PathBuf::from(k), Original::Bytes(bytes));
+            }
+        }
+        cp
+    }
+
+    fn paths(&self) -> Vec<&String> {
+        self.files.keys().chain(self.binary.keys()).collect()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -409,11 +451,7 @@ async fn drive(
 
     let finish = |session: &mut Session, checkpoint: &Checkpoint| -> Result<usize> {
         if !checkpoint.is_empty() {
-            session.runs.push(Run {
-                id: run_id.to_string(),
-                files: checkpoint.iter().map(|(k, v)| (k.to_string_lossy().to_string(), v.clone())).collect(),
-                reverted: false,
-            });
+            session.runs.push(Run::new(run_id, checkpoint));
         }
         session.updated_at = now();
         save_session(session)?;
@@ -424,7 +462,13 @@ async fn drive(
     // next request (not saved) so the model tries again.
     let mut nudge: Option<&str> = None;
     let mut retries = 0;
-    for _ in 0..MAX_STEPS {
+    let mut steps = 0;
+    loop {
+        if steps == MAX_STEPS {
+            emit(app, AgentEvent::Notice { session_id: sid.clone(), message: format!("Stopped after {MAX_STEPS} steps. Send a message to let it continue.") });
+            break;
+        }
+        steps += 1;
         if cancel.is_cancelled() {
             return finish(&mut session, &checkpoint);
         }
@@ -544,6 +588,9 @@ async fn drive(
                 finish(&mut session, &checkpoint)?;
                 return Err(anyhow!("The model declined this request."));
             }
+            if turn.stop == StopReason::MaxTokens {
+                emit(app, AgentEvent::Notice { session_id: sid.clone(), message: "The reply reached the model's output limit and was cut off. Ask it to continue.".into() });
+            }
             break;
         }
 
@@ -561,11 +608,17 @@ async fn drive(
             } else {
                 tools::risk(&name)
             };
+            // "Always allow" covers every edit, every command, or one MCP tool.
+            let class = match (is_mcp, risk) {
+                (true, _) => name.clone(),
+                (false, Risk::Edit) => "edits".to_string(),
+                (false, _) => "commands".to_string(),
+            };
             let needs_ok = match (risk, mode) {
                 (Risk::Read, _) => false,
                 (_, PermissionMode::FullAuto) => false,
                 (Risk::Edit, PermissionMode::AutoEdit) => false,
-                _ => !always.contains(&name),
+                _ => !always.contains(&class),
             };
             if needs_ok {
                 let request_id = uuid::Uuid::new_v4().to_string();
@@ -584,7 +637,7 @@ async fn drive(
                         continue;
                     }
                     Decision::AllowAlways => {
-                        always.insert(name.clone());
+                        always.insert(class);
                     }
                     Decision::Allow => {}
                 }
@@ -612,7 +665,11 @@ async fn drive(
             };
             emit(app, AgentEvent::ToolRunning { session_id: sid.clone(), tool_use_id: id.clone() });
             let mut ctx = ToolCtx { root, unrestricted: whole_pc, disabled_skills: &settings::load().disabled_skills, checkpoint: &mut checkpoint };
-            let out = tools::run(&name, &input, &mut ctx).await;
+            // Stop must end a long command too, not wait for it to finish.
+            let out = tokio::select! {
+                o = tools::run(&name, &input, &mut ctx) => o,
+                _ = cancel.cancelled() => tools::ToolOutput::err("Stopped by the user."),
+            };
             let block = Block::ToolResult { tool_use_id: id, content: out.content, is_error: out.is_error, meta: out.meta };
             emit(app, AgentEvent::ToolResult { session_id: sid.clone(), block: block.clone() });
             results.push(block);
@@ -652,13 +709,12 @@ pub fn revert_run(session_id: &str, run_id: &str) -> Result<Vec<String>> {
     if run.reverted {
         return Err(anyhow!("That run was already undone"));
     }
-    let cp: Checkpoint = run.files.iter().map(|(k, v)| (PathBuf::from(k), v.clone())).collect();
-    let restored = tools::restore(&cp);
+    let restored = tools::restore(&run.checkpoint());
     run.reverted = true;
     save_session(&s)?;
     Ok(restored)
 }
 
 pub fn runs_summary(s: &Session) -> Value {
-    json!(s.runs.iter().map(|r| json!({"id": r.id, "files": r.files.keys().collect::<Vec<_>>(), "reverted": r.reverted})).collect::<Vec<_>>())
+    json!(s.runs.iter().map(|r| json!({"id": r.id, "files": r.paths(), "reverted": r.reverted})).collect::<Vec<_>>())
 }

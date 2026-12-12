@@ -82,13 +82,25 @@ export function Composer() {
 
   useEffect(() => {
     const close = () => setMenu(null);
-    if (menu) window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setMenu(null);
+      ta.current?.focus();
+    };
+    if (menu) {
+      window.addEventListener("click", close);
+      window.addEventListener("keydown", key);
+    }
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", key);
+    };
   }, [menu]);
 
   const submit = () => {
     const t = text.trim();
-    if ((!t && !atts.length) || chat.running) return;
+    if (!t && !atts.length) return;
+    if (chat.running) return notify("Casylum is still working on this chat. Send this when it finishes, or press Stop.");
     setText("");
     setAtts([]);
     void send(t, atts);
@@ -210,11 +222,11 @@ export function Composer() {
               {menu === "model" && <ModelMenu close={() => setMenu(null)} />}
             </div>
             {chat.running ? (
-            <button className="send stop" onClick={() => stop()} title="Stop">
+            <button className="send stop" onClick={() => stop()} title="Stop" aria-label="Stop">
               <Square size={13} fill="currentColor" />
             </button>
           ) : (
-            <button className="send" onClick={submit} disabled={!text.trim() && !atts.length} title="Send (Enter)">
+            <button className="send" onClick={submit} disabled={!text.trim() && !atts.length} title="Send (Enter)" aria-label="Send">
               <ArrowUp size={16} />
             </button>
           )}
@@ -232,7 +244,7 @@ function ModelMenu({ close }: { close: () => void }) {
   const loadModels = useStore((s) => s.loadModels);
   const settings = useStore((s) => s.settings)!;
   const update = useStore((s) => s.updateSettings);
-  const setModal = useStore((s) => s.setModal);
+  const openSettings = useStore((s) => s.openSettings);
   const [query, setQuery] = useState("");
   const usable = providers.filter((p) => p.has_key || !p.needs_key);
   const q = query.trim().toLowerCase();
@@ -358,7 +370,7 @@ function ModelMenu({ close }: { close: () => void }) {
       <button
         className="menu-item subtle"
         onClick={() => {
-          setModal("settings");
+          openSettings("providers");
           close();
         }}
       >

@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Command, Folder, FolderOpen, MessageSquare, Moon, Pencil, Plus, Puzzle, Settings2, Sun, Trash2, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { basename, type SessionSummary } from "../lib/api";
 import { useStore } from "../store";
+import { ConfirmButton } from "./ConfirmButton";
 import { resolveMode, themeById } from "../lib/themes";
 
 function ago(ms: number) {
@@ -23,6 +24,19 @@ export function Rail() {
   const projects = useStore((s) => s.projects);
   const mcp = useStore((s) => s.mcpServers);
   const [picker, setPicker] = useState(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  // The folder menu closes on a click elsewhere or Escape, like every other menu.
+  useEffect(() => {
+    if (!picker) return;
+    const down = (e: MouseEvent) => !pickerRef.current?.contains(e.target as Node) && setPicker(false);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setPicker(false);
+    document.addEventListener("mousedown", down);
+    window.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("mousedown", down);
+      window.removeEventListener("keydown", key);
+    };
+  }, [picker]);
   const known = new Set(projects.map((p) => p.id));
   // Chats outside any project (or in one that was deleted).
   const loose = sessions.filter((s) => !s.project_id || !known.has(s.project_id));
@@ -74,8 +88,8 @@ export function Rail() {
         </span>
       </div>
 
-      <div className="project-switch">
-        <button className="project-btn" onClick={() => setPicker((p) => !p)} title="Folder for this chat. Other chats keep their own.">
+      <div className="project-switch" ref={pickerRef}>
+        <button className="project-btn" onClick={() => setPicker((p) => !p)} title="Folder for this chat. Other chats keep their own." aria-expanded={picker} aria-haspopup="menu">
           <FolderOpen size={14} />
           <span className="project-name">{project ? basename(project) : "No folder"}</span>
           <ChevronDown size={13} />
@@ -144,11 +158,28 @@ export function Rail() {
           const isOpen = openProjects[p.id] ?? current?.project_id === p.id;
           return (
             <div key={p.id} className="rail-project">
-              <div className="project-row" onClick={() => toggleProject(p.id)} title={p.folder || p.name}>
+              <div
+                className="project-row"
+                role="button"
+                tabIndex={0}
+                aria-expanded={isOpen}
+                onClick={() => toggleProject(p.id)}
+                onKeyDown={(e) => {
+                  if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                    e.preventDefault();
+                    toggleProject(p.id);
+                  }
+                }}
+                title={p.folder || p.name}
+              >
                 {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                 <Folder size={14} className="project-icon" />
                 <span className="session-title">{p.name}</span>
-                {list.some((s) => chats[s.id]?.running) && !isOpen && <span className="live-dot" title="Working" />}
+                {!isOpen && list.some((s) => waiting(chats[s.id])) ? (
+                  <span className="ask-dot" title="A chat is waiting for your approval" />
+                ) : (
+                  list.some((s) => chats[s.id]?.running) && !isOpen && <span className="live-dot" title="Working" />
+                )}
                 <button
                   className="icon-btn sm row-action"
                   title="Edit project"
@@ -175,7 +206,7 @@ export function Rail() {
                 <div className="project-chats">
                   {list.length === 0 && <div className="rail-empty">No chats yet</div>}
                   {list.map((s) => (
-                    <SessionRow key={s.id} s={s} active={s.id === sessionId} running={!!chats[s.id]?.running} />
+                    <SessionRow key={s.id} s={s} active={s.id === sessionId} running={!!chats[s.id]?.running} asking={waiting(chats[s.id])} />
                   ))}
                 </div>
               )}
@@ -186,7 +217,7 @@ export function Rail() {
         <div className="rail-label">Chats</div>
         {loose.length === 0 && <div className="rail-empty">No chats yet</div>}
         {loose.map((s) => (
-          <SessionRow key={s.id} s={s} active={s.id === sessionId} running={!!chats[s.id]?.running} folderTag={mixedFolders} />
+          <SessionRow key={s.id} s={s} active={s.id === sessionId} running={!!chats[s.id]?.running} asking={waiting(chats[s.id])} folderTag={mixedFolders} />
         ))}
       </nav>
 
@@ -206,28 +237,93 @@ export function Rail() {
   );
 }
 
-function SessionRow({ s, active, running, folderTag }: { s: SessionSummary; active: boolean; running: boolean; folderTag?: boolean }) {
+/** A chat that stopped to ask before an edit or command. */
+const waiting = (c: { approvals: Record<string, unknown> } | undefined) => !!c && Object.keys(c.approvals).length > 0;
+
+function SessionRow({ s, active, running, asking, folderTag }: { s: SessionSummary; active: boolean; running: boolean; asking: boolean; folderTag?: boolean }) {
   const st = useStore.getState;
+  const [renaming, setRenaming] = useState(false);
+  const [name, setName] = useState(s.title);
+  const startRename = () => {
+    if (running) return st().notify("Wait for this chat to finish before renaming it.");
+    setName(s.title);
+    setRenaming(true);
+  };
+  const finishRename = (save: boolean) => {
+    setRenaming(false);
+    if (save && name.trim() && name.trim() !== s.title) void st().renameSession(s.id, name);
+  };
   return (
-    <div className={`session ${active ? "active" : ""}`} onClick={() => st().selectSession(s.id)}>
-      {running && <span className="live-dot" title="Working" />}
-      <span className="session-title">{s.title}</span>
-      {folderTag && s.project && (
+    <div
+      className={`session ${active ? "active" : ""}`}
+      role="button"
+      tabIndex={0}
+      aria-current={active ? "page" : undefined}
+      onClick={() => !renaming && st().selectSession(s.id)}
+      onDoubleClick={startRename}
+      onKeyDown={(e) => {
+        if (renaming || e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          void st().selectSession(s.id);
+        } else if (e.key === "F2") {
+          e.preventDefault();
+          startRename();
+        }
+      }}
+    >
+      {asking ? <span className="ask-dot" title="Waiting for your approval" /> : running && <span className="live-dot" title="Working" />}
+      {renaming ? (
+        <input
+          className="session-rename"
+          autoFocus
+          value={name}
+          maxLength={120}
+          aria-label="Chat name"
+          onChange={(e) => setName(e.target.value)}
+          onFocus={(e) => e.target.select()}
+          onClick={(e) => e.stopPropagation()}
+          onBlur={() => finishRename(true)}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Enter") finishRename(true);
+            else if (e.key === "Escape") finishRename(false);
+          }}
+        />
+      ) : (
+        <span className="session-title" title={s.title}>
+          {s.title}
+        </span>
+      )}
+      {!renaming && folderTag && s.project && (
         <span className="session-folder" title={s.project}>
           {basename(s.project)}
         </span>
       )}
-      <span className="session-time">{ago(s.updated_at)}</span>
-      <button
-        className="icon-btn sm session-del"
-        title="Delete chat"
-        onClick={(e) => {
-          e.stopPropagation();
-          void st().deleteSession(s.id);
-        }}
-      >
-        <Trash2 size={12} />
-      </button>
+      {!renaming && (
+        <>
+          <span className="session-time">{ago(s.updated_at)}</span>
+          <button
+            className="icon-btn sm session-edit"
+            title="Rename chat (F2)"
+            aria-label="Rename chat"
+            onClick={(e) => {
+              e.stopPropagation();
+              startRename();
+            }}
+          >
+            <Pencil size={12} />
+          </button>
+          <ConfirmButton
+            className="icon-btn sm session-del"
+            label={running ? "Stop this chat before deleting it" : "Delete chat"}
+            disabled={running}
+            onConfirm={() => void st().deleteSession(s.id)}
+          >
+            <Trash2 size={12} />
+          </ConfirmButton>
+        </>
+      )}
     </div>
   );
 }

@@ -41,6 +41,14 @@ fn get_settings() -> settings::Settings {
 
 #[tauri::command]
 fn save_settings(settings: settings::Settings) -> Res<()> {
+    // The UI sends its whole copy of the settings. Recent folders and
+    // switched-off skills are changed by their own commands, so keep what is
+    // on disk: a stale copy (after a skill toggle or a new project) must not
+    // undo those changes.
+    let mut settings = settings;
+    let disk = settings::load();
+    settings.recent_projects = disk.recent_projects;
+    settings.disabled_skills = disk.disabled_skills;
     settings::save(&settings).map_err(e)
 }
 
@@ -158,7 +166,11 @@ fn load_session(id: String) -> Res<Value> {
 }
 
 #[tauri::command]
-fn delete_session(id: String) -> Res<()> {
+fn delete_session(st: State<'_, App>, id: String) -> Res<()> {
+    // Stop a run first, or its next save would bring the chat back.
+    if st.agent.running.lock().contains_key(&id) {
+        return Err("Stop this chat before deleting it.".into());
+    }
     agent::delete_session(&id).map_err(e)
 }
 
@@ -222,9 +234,16 @@ fn project_delete(id: String) -> Res<()> {
 }
 
 #[tauri::command]
-fn rename_session(id: String, title: String) -> Res<()> {
+fn rename_session(st: State<'_, App>, id: String, title: String) -> Res<()> {
+    if st.agent.running.lock().contains_key(&id) {
+        return Err("Wait for this chat to finish before renaming it.".into());
+    }
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.is_empty() {
+        return Err("A chat needs a name.".into());
+    }
     let mut s = agent::load_session(&id).map_err(e)?;
-    s.title = title;
+    s.title = title.chars().take(120).collect();
     agent::save_session(&s).map_err(e)
 }
 

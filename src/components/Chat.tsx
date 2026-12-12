@@ -116,7 +116,7 @@ const CHAT_SUGGESTIONS = [
   "Explain how async/await works in Rust",
   "Write a regex that matches email addresses",
   "Help me plan the architecture for a new app",
-  "Review this snippet for bugs",
+  "What are good habits for writing readable code?",
 ];
 
 const SUGGESTIONS = [
@@ -205,7 +205,7 @@ function Conversation() {
           <div className="msg assistant draft">
             {chat.draft.thinking && <Thinking text={chat.draft.thinking} live />}
             {chat.draft.text && <Markdown text={chat.draft.text} />}
-            {chat.draft.pendingTool && <div className="pending-tool">Preparing {chat.draft.pendingTool.replace("_", " ")}…</div>}
+            {chat.draft.pendingTool && <div className="pending-tool">Preparing {chat.draft.pendingTool.replace(/^mcp__[^_]+(?:_[^_]+)*?__/, "").replace(/_/g, " ")}…</div>}
           </div>
         )}
         {chat.running && <WorkingLine waiting={Object.keys(chat.approvals).length > 0} />}
@@ -257,14 +257,14 @@ function WorkingLine({ waiting }: { waiting: boolean }) {
 }
 
 function ErrorNote({ text }: { text: string }) {
-  const setModal = useStore((s) => s.setModal);
+  const openSettings = useStore((s) => s.openSettings);
   const keyIssue = /api key|401|unauthor|invalid x-api-key|base url/i.test(text);
   return (
     <div className="error-note">
       <TriangleAlert size={15} />
       <span>{text}</span>
       {keyIssue && (
-        <button className="btn sm" onClick={() => setModal("settings")}>
+        <button className="btn sm" onClick={() => openSettings("providers")}>
           Open settings
         </button>
       )}

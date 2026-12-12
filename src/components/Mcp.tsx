@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, Braces, ChevronRight, Download, LogIn, Pencil, Plus, RotateCw, ScrollText, Trash2, Wrench } from "lucide-react";
 import { api, type McpServer } from "../lib/api";
 import { useStore } from "../store";
+import { ConfirmButton } from "./ConfirmButton";
 import { CodeView } from "./Code";
 
 type Kind = "stdio" | "http" | "sse";
@@ -421,17 +422,21 @@ export function McpPane({ onEditing }: { onEditing: (editing: boolean) => void }
               <button className="icon-btn sm" title="Edit" onClick={() => void edit(s.name)}>
                 <Pencil size={13} />
               </button>
-              <button
-                className="icon-btn sm"
-                title="Remove server"
-                onClick={async () => {
-                  await api.mcpRemoveServer(s.name);
-                  notify(`Removed ${s.name}`);
+              <ConfirmButton
+                label="Remove server"
+                confirmLabel="Remove?"
+                onConfirm={async () => {
+                  try {
+                    await api.mcpRemoveServer(s.name);
+                    notify(`Removed ${s.name}`);
+                  } catch (e) {
+                    notify(String(e));
+                  }
                   await refresh();
                 }}
               >
                 <Trash2 size={13} />
-              </button>
+              </ConfirmButton>
             </div>
             {o === "tools" && (
               <ul className="mcp-tools">

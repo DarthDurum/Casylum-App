@@ -1,6 +1,6 @@
 [package]
 name = "casylum"
-version = "0.3.3"
+version = "0.4.0"
 description = "Casylum: a calm, fast desktop AI coding agent"
 edition = "2021"
 license = "Apache-2.0"

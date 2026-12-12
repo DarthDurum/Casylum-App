@@ -165,6 +165,18 @@ function FilesTab({ root }: { root: string }) {
   const [content, setContent] = useState<string>("");
   const [err, setErr] = useState<string | null>(null);
   const [rev, setRev] = useState(0);
+  // When a run ends the agent may have added, changed or removed files:
+  // reload the tree and the open file so they aren't stale.
+  const running = useChat().running;
+  const wasRunning = useRef(running);
+  useEffect(() => {
+    if (wasRunning.current && !running) {
+      setRev((r) => r + 1);
+      if (open) void view(open);
+    }
+    wasRunning.current = running;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running]);
 
   const view = async (path: string) => {
     setOpen(path);

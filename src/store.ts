@@ -104,6 +104,9 @@ interface Store {
   refreshMcp(): Promise<void>;
   selectSession(id: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
+  renameSession(id: string, title: string): Promise<void>;
+  /** Re-read settings the core changed on its own (skill switches, recent folders). */
+  reloadSettings(): Promise<void>;
   send(text: string, attachments?: Attachment[]): Promise<void>;
   /** Remove a turn: the message the user sent and its reply. */
   deleteTurn(start: number): Promise<void>;
@@ -269,7 +272,11 @@ export const useStore = create<Store>((set, get) => {
       const next = { ...cur, ...patch };
       set({ settings: next });
       if (patch.theme || patch.palette) applyTheme(next.palette, next.theme);
-      await api.saveSettings(next);
+      try {
+        await api.saveSettings(next);
+      } catch (e) {
+        get().notify(`Couldn't save settings: ${e}`);
+      }
     },
 
     async openProject(path) {
@@ -342,15 +349,50 @@ export const useStore = create<Store>((set, get) => {
     async selectSession(id) {
       const summary = get().sessions.find((s) => s.id === id);
       set({ sessionId: id, project: summary ? summary.project || null : get().project });
-      await loadChat(id);
+      try {
+        await loadChat(id);
+      } catch (e) {
+        get().notify(`Couldn't open this chat: ${e}`);
+      }
     },
 
     async deleteSession(id) {
-      await api.deleteSession(id);
+      try {
+        await api.deleteSession(id);
+      } catch (e) {
+        get().notify(String(e));
+        return;
+      }
+      const wasCurrent = get().sessionId === id;
+      const order = get().sessions;
+      const at = order.findIndex((s) => s.id === id);
       const chats = { ...get().chats };
       delete chats[id];
-      set({ chats, sessionId: get().sessionId === id ? null : get().sessionId });
+      set({ chats, sessionId: wasCurrent ? null : get().sessionId });
       await get().refreshSessions();
+      // Deleting the open chat moves to the one next to it, not to a blank page.
+      if (wasCurrent) {
+        const rest = get().sessions;
+        const next = rest.find((s) => s.id === order[at + 1]?.id) ?? rest.find((s) => s.id === order[at - 1]?.id) ?? rest[0];
+        if (next) await get().selectSession(next.id);
+      }
+    },
+
+    async renameSession(id, title) {
+      try {
+        await api.renameSession(id, title);
+        await get().refreshSessions();
+      } catch (e) {
+        get().notify(String(e));
+      }
+    },
+
+    async reloadSettings() {
+      try {
+        set({ settings: await api.getSettings() });
+      } catch {
+        /* keep the copy we have */
+      }
     },
 
     async send(text, attachments = []) {
@@ -403,7 +445,13 @@ export const useStore = create<Store>((set, get) => {
         delete approvals[toolUseId];
         return { approvals };
       });
-      await api.decide(ap.requestId, decision);
+      try {
+        await api.decide(ap.requestId, decision);
+      } catch (e) {
+        // Put the question back so the run isn't left waiting with no buttons.
+        patchChat(sid, (c) => ({ approvals: { ...c.approvals, [toolUseId]: ap } }));
+        get().notify(String(e));
+      }
     },
 
     async revert(runId) {
