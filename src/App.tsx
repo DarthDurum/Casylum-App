@@ -23,6 +23,9 @@ export default function App() {
   const providers = useStore((s) => s.providers);
   const settings = useStore((s) => s.settings);
   const [onboarded, setOnboarded] = useState(() => localStorage.getItem("onboarded") === "1");
+  // Decided once, when the app has loaded: saving a key in step 1 must not
+  // close onboarding before step 2 (choosing a folder) is shown.
+  const [onboarding, setOnboarding] = useState<boolean | null>(null);
 
   useEffect(() => {
     const st = useStore.getState();
@@ -42,6 +45,10 @@ export default function App() {
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
       const k = e.key.toLowerCase();
+      // Inside the terminal, Ctrl+K, Ctrl+N, Ctrl+O and Ctrl+L belong to the
+      // shell (kill line, next command…). Only the panel shortcuts stay.
+      const inTerminal = !!(e.target as HTMLElement | null)?.closest?.(".terminal-host");
+      if (inTerminal && k !== "`" && k !== "\\" && k !== ",") return;
       if (k === "k") {
         e.preventDefault();
         st.setModal(st.modal === "palette" ? null : "palette");
@@ -70,7 +77,7 @@ export default function App() {
     // External links open in the system browser, never inside the app window.
     const onClick = (e: MouseEvent) => {
       const a = (e.target as HTMLElement).closest?.("a[href]") as HTMLAnchorElement | null;
-      if (a && /^https?:/i.test(a.href)) {
+      if (a && /^(https?|mailto):/i.test(a.href)) {
         e.preventDefault();
         void openUrl(a.href);
       }
@@ -83,7 +90,13 @@ export default function App() {
     };
   }, []);
 
-  if (!ready)
+  if (ready && onboarding === null) {
+    const current = providers.find((p) => p.id === settings?.provider);
+    const has = providers.some((p) => p.has_key) || (!!current?.url_setting && !current.needs_key);
+    setOnboarding(!onboarded && !has);
+  }
+
+  if (!ready || onboarding === null)
     return (
       <div className="boot" data-tauri-drag-region="deep">
         <WindowControls />
@@ -91,10 +104,8 @@ export default function App() {
     );
 
   // Local providers (Ollama, vLLM, custom endpoints) count as connected without a key.
-  const current = providers.find((p) => p.id === settings?.provider);
-  const hasProvider = providers.some((p) => p.has_key) || (!!current?.url_setting && !current.needs_key);
   // A folder is optional: chats without one just can't touch files.
-  if (!onboarded && !hasProvider) {
+  if (onboarding && !onboarded) {
     return (
       <>
         <div className="drag-strip" data-tauri-drag-region="deep" />

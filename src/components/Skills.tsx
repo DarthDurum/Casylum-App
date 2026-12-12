@@ -5,6 +5,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api, type Skill } from "../lib/api";
 import { useStore } from "../store";
 import { CodeView } from "./Code";
+import { ConfirmButton } from "./ConfirmButton";
 
 const TEMPLATE = (name: string) => `---
 name: ${name}
@@ -57,6 +58,9 @@ export function SkillsPane({ onEditing }: { onEditing: (editing: boolean) => voi
   const [skills, setSkills] = useState<Skill[]>([]);
   const [sel, setSel] = useState<Skill | null>(null);
   const [draft, setDraft] = useState<{ scope: Scope; name: string; content: string; isNew: boolean } | null>(null);
+  // The text as last opened or saved, to tell whether leaving loses edits.
+  const [saved, setSaved] = useState<string | null>(null);
+  const dirty = !!draft && draft.content !== saved;
   const [paths, setPaths] = useState<{ global: string; project: string | null }>({ global: "", project: null });
 
   const load = async () => {
@@ -69,18 +73,31 @@ export function SkillsPane({ onEditing }: { onEditing: (editing: boolean) => voi
   useEffect(() => onEditing(!!draft), [draft]);
 
   const openSkill = async (s: Skill) => {
-    setSel(s);
-    setDraft({ scope: s.scope, name: s.name, content: await api.skillRead(s.dir), isNew: false });
+    try {
+      const content = await api.skillRead(s.dir);
+      setSel(s);
+      setSaved(content);
+      setDraft({ scope: s.scope, name: s.name, content, isNew: false });
+    } catch (e) {
+      notify(`Couldn't open ${s.name}: ${e}`);
+    }
   };
 
   const save = async () => {
     if (!draft) return;
+    // A new skill must not silently replace one that already has its name.
+    if (draft.isNew && skills.some((x) => x.scope === draft.scope && x.dir.replace(/\\/g, "/").split("/").pop() === draft.name)) {
+      return notify(`A skill named ${draft.name} already exists here. Pick another name.`);
+    }
     try {
       const folder = draft.isNew ? draft.name : sel ? sel.dir.replace(/\\/g, "/").split("/").pop()! : draft.name;
-      await api.skillSave(draft.scope, project, folder, draft.content);
+      const dir = await api.skillSave(draft.scope, project, folder, draft.content);
       notify("Skill saved");
+      setSaved(draft.content);
       setDraft((d) => (d ? { ...d, isNew: false } : d));
       await load();
+      // A skill made here can be deleted right away, like one that was opened.
+      if (!sel) setSel({ name: draft.name, description: "", scope: draft.scope, dir, enabled: true });
     } catch (e) {
       notify(String(e));
     }
@@ -149,16 +166,18 @@ export function SkillsPane({ onEditing }: { onEditing: (editing: boolean) => voi
     return (
       <div className="skill-edit">
         <div className="skill-editor-head">
-          <button
+          <ConfirmButton
             className="icon-btn"
-            title="Back to skills"
-            onClick={() => {
+            label="Back to skills"
+            confirmLabel="Discard changes?"
+            skip={!dirty}
+            onConfirm={() => {
               setDraft(null);
               setSel(null);
             }}
           >
             <ArrowLeft size={15} />
-          </button>
+          </ConfirmButton>
           {draft.isNew ? (
             <input
               className="name-input"
@@ -174,18 +193,23 @@ export function SkillsPane({ onEditing }: { onEditing: (editing: boolean) => voi
           <span className="tag">{draft.scope === "project" ? "This folder" : "All chats"}</span>
           <div className="spacer" />
           {sel && (
-            <button
+            <ConfirmButton
               className="icon-btn"
-              title="Delete skill"
-              onClick={async () => {
-                await api.skillDelete(sel.dir);
-                setSel(null);
-                setDraft(null);
-                await load();
+              label="Delete skill (removes its folder)"
+              onConfirm={async () => {
+                try {
+                  await api.skillDelete(sel.dir);
+                  notify(`Deleted ${sel.name}`);
+                  setSel(null);
+                  setDraft(null);
+                  await load();
+                } catch (e) {
+                  notify(String(e));
+                }
               }}
             >
               <Trash2 size={14} />
-            </button>
+            </ConfirmButton>
           )}
           <button className="btn primary sm" onClick={save}>
             Save
@@ -215,6 +239,7 @@ export function SkillsPane({ onEditing }: { onEditing: (editing: boolean) => voi
             hasFolder={!!project}
             onPick={(scope) => {
               setSel(null);
+              setSaved(TEMPLATE("my-skill"));
               setDraft({ scope, name: "my-skill", content: TEMPLATE("my-skill"), isNew: true });
             }}
           />
@@ -232,7 +257,14 @@ export function SkillsPane({ onEditing }: { onEditing: (editing: boolean) => voi
             </div>
             {list.length === 0 && <div className="rail-empty">None yet</div>}
             {list.map((s) => (
-              <div key={s.dir} className="skill-row" onClick={() => openSkill(s)}>
+              <div
+                key={s.dir}
+                className="skill-row"
+                role="button"
+                tabIndex={0}
+                onClick={() => openSkill(s)}
+                onKeyDown={(e) => e.target === e.currentTarget && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), void openSkill(s))}
+              >
                 <Sparkles size={13} />
                 <div className="skill-meta">
                   <span>{s.name}</span>
@@ -243,7 +275,12 @@ export function SkillsPane({ onEditing }: { onEditing: (editing: boolean) => voi
                     type="checkbox"
                     checked={s.enabled}
                     onChange={async (e) => {
-                      await api.skillToggle(s.scope, s.name, e.target.checked);
+                      try {
+                        await api.skillToggle(s.scope, s.name, e.target.checked);
+                        await useStore.getState().reloadSettings();
+                      } catch (err) {
+                        notify(String(err));
+                      }
                       await load();
                     }}
                   />

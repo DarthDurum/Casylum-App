@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { api } from "../lib/api";
 import {
   BookOpen, Check, ChevronRight, FilePen, FilePlus2, FolderTree, ListChecks, Loader2, Search, Sparkles, SquareTerminal, X, ShieldQuestion, Plug,
 } from "lucide-react";
@@ -64,7 +65,11 @@ export function StepCard({ tool, result, active, approval }: { tool: ToolUse; re
               Allow
             </button>
             <button className="btn sm" onClick={() => decide(tool.id, "allow_always")}>
-              Always allow {tool.name === "run_command" ? "commands" : "edits"} in this run
+              {tool.name === "run_command"
+                ? "Allow all commands in this run"
+                : tool.name === "write_file" || tool.name === "edit_file"
+                  ? "Allow all edits in this run"
+                  : "Always allow this tool in this run"}
             </button>
             <button className="btn ghost sm" onClick={() => decide(tool.id, "deny")}>
               Deny
@@ -102,11 +107,29 @@ function ApprovalPreview({ approval }: { approval: Approval }) {
         <DiffView path={i.path ?? ""} before={i.old_string ?? ""} after={i.new_string ?? ""} />
       </div>
     );
-  if (approval.name === "write_file")
-    return (
-      <div className="diff-wrap">
-        <DiffView path={i.path ?? ""} before="" after={i.content ?? ""} />
-      </div>
-    );
+  if (approval.name === "write_file") return <WritePreview path={i.path ?? ""} content={i.content ?? ""} />;
   return <pre className="step-output">{JSON.stringify(i, null, 2)}</pre>;
+}
+
+/** A file about to be written, compared with what is there now (empty for a new file). */
+function WritePreview({ path, content }: { path: string; content: string }) {
+  const project = useStore((s) => s.project);
+  const [before, setBefore] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    if (!project || !path) return void setBefore("");
+    api
+      .fsRead(project, path)
+      .then((t) => live && setBefore(t))
+      .catch(() => live && setBefore(""));
+    return () => {
+      live = false;
+    };
+  }, [project, path]);
+  if (before === null) return <div className="diff-wrap" />;
+  return (
+    <div className="diff-wrap">
+      <DiffView path={path} before={before} after={content} />
+    </div>
+  );
 }

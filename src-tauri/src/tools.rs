@@ -116,9 +116,34 @@ impl ToolOutput {
     }
 }
 
+/// A file as it was before the first change in a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Original {
+    /// The file did not exist; undo deletes it.
+    Missing,
+    Text(String),
+    /// Not valid UTF-8 (a Latin-1 or UTF-16 file, an image…). Kept as bytes
+    /// so undo restores it exactly instead of deleting it.
+    Bytes(Vec<u8>),
+}
+
+impl Original {
+    fn read(p: &Path) -> Result<Self> {
+        if !p.exists() {
+            return Ok(Original::Missing);
+        }
+        // A file that exists but can't be read must not be recorded as
+        // missing, or undo would delete it.
+        let bytes = std::fs::read(p).map_err(|e| anyhow!("Cannot read {} to keep an undo copy: {e}", p.display()))?;
+        Ok(match String::from_utf8(bytes) {
+            Ok(text) => Original::Text(text),
+            Err(e) => Original::Bytes(e.into_bytes()),
+        })
+    }
+}
+
 /// Original file contents captured before the first change in a run.
-/// `None` means the file did not exist.
-pub type Checkpoint = HashMap<PathBuf, Option<String>>;
+pub type Checkpoint = HashMap<PathBuf, Original>;
 
 pub struct ToolCtx<'a> {
     /// Working directory: the chat's folder, or the home folder when the agent
@@ -284,7 +309,7 @@ fn read_file(input: &Value, ctx: &ToolCtx) -> Result<ToolOutput> {
         out.push_str(&format!("… ({} more lines; use offset to read further)\n", total - (offset - 1 + limit)));
     }
     if out.is_empty() {
-        out = "(empty file)".into();
+        out = if total == 0 { "(empty file)".into() } else { format!("(offset {offset} is past the end; the file has {total} lines)") };
     }
     Ok(ToolOutput::ok(truncate(out, MAX_OUTPUT * 2)))
 }
@@ -357,10 +382,11 @@ fn search(input: &Value, ctx: &ToolCtx) -> Result<ToolOutput> {
     Ok(ToolOutput::ok(truncate(format!("{} matches in {files} files\n{}", out.len(), out.join("\n")), MAX_OUTPUT)))
 }
 
-fn remember(ctx: &mut ToolCtx, p: &Path) {
+fn remember(ctx: &mut ToolCtx, p: &Path) -> Result<()> {
     if !ctx.checkpoint.contains_key(p) {
-        ctx.checkpoint.insert(p.to_path_buf(), std::fs::read_to_string(p).ok());
+        ctx.checkpoint.insert(p.to_path_buf(), Original::read(p)?);
     }
+    Ok(())
 }
 
 fn write_file(input: &Value, ctx: &mut ToolCtx) -> Result<ToolOutput> {
@@ -368,7 +394,7 @@ fn write_file(input: &Value, ctx: &mut ToolCtx) -> Result<ToolOutput> {
     let content = str_arg(input, "content")?;
     let p = ctx.resolve(rel)?;
     let before = std::fs::read_to_string(&p).ok();
-    remember(ctx, &p);
+    remember(ctx, &p)?;
     if let Some(parent) = p.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -391,13 +417,21 @@ fn edit_file(input: &Value, ctx: &mut ToolCtx) -> Result<ToolOutput> {
     if old.is_empty() {
         return Err(anyhow!("old_string is empty; use write_file to create files"));
     }
+    // Models write "\n"; files saved on Windows often use "\r\n". Match
+    // either, and keep the file's own line endings in what is written.
+    let (old, new) = if !before.contains(old) && before.contains("\r\n") && old.contains('\n') && !old.contains("\r\n") {
+        (old.replace('\n', "\r\n"), new.replace("\r\n", "\n").replace('\n', "\r\n"))
+    } else {
+        (old.to_string(), new.to_string())
+    };
+    let (old, new) = (old.as_str(), new.as_str());
     let count = before.matches(old).count();
     let after = match (count, all) {
         (0, _) => return Err(anyhow!("old_string was not found in {rel}. Read the file again and copy the text exactly.")),
         (1, _) | (_, true) => before.replace(old, new),
         (n, false) => return Err(anyhow!("old_string matches {n} places in {rel}. Add surrounding lines to make it unique, or set replace_all.")),
     };
-    remember(ctx, &p);
+    remember(ctx, &p)?;
     std::fs::write(&p, &after)?;
     let shown = rel_display(ctx.root, &p);
     let mut meta = diff_meta(&shown, Some(&before), &after);
@@ -411,11 +445,19 @@ async fn run_command(input: &Value, ctx: &ToolCtx<'_>) -> Result<ToolOutput> {
     let secs = input["timeout_secs"].as_u64().unwrap_or(120).clamp(1, 600);
     let mut c = if cfg!(windows) {
         let mut c = tokio::process::Command::new("cmd");
-        c.arg("/C").arg(cmd);
-        // Without this every command the agent runs flashes a console
-        // window on screen, since the app itself has none to share.
         #[cfg(windows)]
-        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        {
+            // `arg` would escape quotes the way C programs expect, which cmd
+            // doesn't understand (`git commit -m "fix"` broke). Pass the line
+            // as is, after switching the console to UTF-8 so output in other
+            // languages (ş, ğ, ü…) isn't garbled.
+            c.raw_arg(format!("/S /C \"chcp 65001 >nul & {cmd}\""));
+            // Without this every command the agent runs flashes a console
+            // window on screen, since the app itself has none to share.
+            c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        #[cfg(not(windows))]
+        c.arg("/C").arg(cmd);
         c
     } else {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
@@ -451,8 +493,9 @@ pub fn restore(cp: &Checkpoint) -> Vec<String> {
     let mut done = vec![];
     for (p, orig) in cp {
         let ok = match orig {
-            Some(text) => std::fs::write(p, text).is_ok(),
-            None => std::fs::remove_file(p).is_ok() || !p.exists(),
+            Original::Text(text) => std::fs::write(p, text).is_ok(),
+            Original::Bytes(bytes) => std::fs::write(p, bytes).is_ok(),
+            Original::Missing => std::fs::remove_file(p).is_ok() || !p.exists(),
         };
         if ok {
             done.push(p.to_string_lossy().to_string());
@@ -509,6 +552,25 @@ mod tests {
         restore(&cp);
         assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "hello world\nhello again\n");
         assert!(!root.join("sub/new.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn edits_crlf_files_and_restores_non_utf8() {
+        let root = tmp();
+        std::fs::write(root.join("w.txt"), "one\r\ntwo\r\nthree\r\n").unwrap();
+        let latin1: Vec<u8> = vec![b'c', b'a', 0xE7, b'a', b'\n'];
+        std::fs::write(root.join("l.txt"), &latin1).unwrap();
+        let mut cp = Checkpoint::new();
+        let disabled: Vec<String> = vec![];
+        let mut ctx = ToolCtx { root: &root, unrestricted: false, disabled_skills: &disabled, checkpoint: &mut cp };
+        let out = run("edit_file", &json!({"path": "w.txt", "old_string": "one\ntwo", "new_string": "uno\ndos"}), &mut ctx).await;
+        assert!(!out.is_error, "{}", out.content);
+        assert_eq!(std::fs::read_to_string(root.join("w.txt")).unwrap(), "uno\r\ndos\r\nthree\r\n");
+        let out = run("write_file", &json!({"path": "l.txt", "content": "new"}), &mut ctx).await;
+        assert!(!out.is_error, "{}", out.content);
+        restore(&cp);
+        assert_eq!(std::fs::read(root.join("l.txt")).unwrap(), latin1);
+        assert_eq!(std::fs::read_to_string(root.join("w.txt")).unwrap(), "one\r\ntwo\r\nthree\r\n");
     }
 
     #[tokio::test]

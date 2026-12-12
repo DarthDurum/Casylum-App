@@ -12,6 +12,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
         <button
           className="icon-btn sm"
           title="Copy"
+          aria-label="Copy code"
           onClick={() => {
             void navigator.clipboard.writeText(code);
             setCopied(true);
@@ -34,13 +35,20 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          a: ({ href, children }) => (
-            <a href={href} target="_blank" rel="noreferrer">
-              {children}
-            </a>
-          ),
+          a: ({ href, children }) =>
+            href && /^(https?:|mailto:)/i.test(href) ? (
+              <a href={href} target="_blank" rel="noreferrer">
+                {children}
+              </a>
+            ) : (
+              // A relative link (often a file path) would load inside the app
+              // window and replace Casylum with a blank page. Show it as text.
+              <span className="md-link-text" title={href}>
+                {children}
+              </span>
+            ),
           code: ({ className, children }) => {
-            const m = /language-(\w+)/.exec(className || "");
+            const m = /language-([\w+#.-]+)/.exec(className || "");
             const code = String(children ?? "");
             if (!m && !code.includes("\n")) return <code className="inline">{children}</code>;
             return <CodeBlock lang={m?.[1] ?? ""} code={code.replace(/\n$/, "")} />;

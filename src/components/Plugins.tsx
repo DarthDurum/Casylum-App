@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Check, ExternalLink, Eye, EyeOff, KeyRound, LayoutGrid, LoaderCircle, LogIn, LogOut, Puzzle, ScrollText, Search, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { useStore } from "../store";
+import { ConfirmButton } from "./ConfirmButton";
 import { Modal } from "./Modal";
 import {
   PLUGINS,
@@ -447,17 +448,21 @@ export function PluginsPane() {
                 <ExternalLink size={12} /> Docs
               </a>
               <div className="spacer" />
-              <button
-                className="icon-btn sm"
-                title="Remove plugin"
-                onClick={async () => {
-                  await api.mcpRemoveServer(i.name);
-                  notify(`Removed ${i.preset.name}`);
+              <ConfirmButton
+                label="Remove plugin"
+                confirmLabel="Remove?"
+                onConfirm={async () => {
+                  try {
+                    await api.mcpRemoveServer(i.name);
+                    notify(`Removed ${i.preset.name}`);
+                  } catch (e) {
+                    notify(String(e));
+                  }
                   await refresh();
                 }}
               >
                 <Trash2 size={13} />
-              </button>
+              </ConfirmButton>
             </div>
             {logs[i.name] && <pre className="mcp-logs">{logs[i.name]!.join("\n") || "No output yet."}</pre>}
           </div>

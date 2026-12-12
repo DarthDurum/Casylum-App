@@ -75,6 +75,24 @@ pub fn rest_for(err: &anyhow::Error) -> Option<Duration> {
     (msg.contains("stream error") && mentions_key_trouble(&msg)).then(|| Duration::from_secs(60))
 }
 
+/// Waits before each retry of a request that failed for a passing reason.
+const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(6)];
+
+/// A failure that waiting a few seconds can fix: rate limits, server errors,
+/// overload. Not a bad key, and not a quota or bill that is used up.
+pub fn is_transient(err: &anyhow::Error) -> bool {
+    let spent = |m: &str| {
+        let m = m.to_lowercase();
+        ["quota", "billing", "credit", "balance", "insufficient", "payment"].iter().any(|w| m.contains(w))
+    };
+    if let Some(e) = err.downcast_ref::<ApiError>() {
+        let s = e.status.as_u16();
+        return (s == 408 || s == 429 || (500..=599).contains(&s)) && !spent(&e.message);
+    }
+    let msg = err.to_string().to_lowercase();
+    msg.contains("stream error") && (msg.contains("overloaded") || msg.contains("rate limit") || msg.contains("rate_limit")) && !spent(&msg)
+}
+
 /// A short reason for the switch notice.
 fn reason(err: &anyhow::Error) -> String {
     match err.downcast_ref::<ApiError>().map(|e| e.status.as_u16()) {
@@ -145,8 +163,28 @@ pub async fn stream_turn_with_keys(
     on_switch: &mut (dyn FnMut(Switch) + Send),
 ) -> Result<Turn> {
     if keys.len() <= 1 {
+        // With one key there is nothing to fail over to, so a busy or
+        // briefly failing provider (429, 5xx, "overloaded") gets a couple of
+        // retries before the run ends, as long as nothing was shown yet.
         let req = TurnRequest { api_key: keys.first().cloned().or(req.api_key), ..req };
-        return stream_turn(http, req, on_delta).await;
+        let mut attempt = 0;
+        loop {
+            let mut emitted = false;
+            let result = {
+                let mut wrap = |d: StreamDelta| {
+                    emitted = true;
+                    on_delta(d)
+                };
+                stream_turn(http, req.clone(), &mut wrap).await
+            };
+            match result {
+                Err(e) if !emitted && attempt < RETRY_DELAYS.len() && is_transient(&e) => {
+                    tokio::time::sleep(RETRY_DELAYS[attempt]).await;
+                    attempt += 1;
+                }
+                other => return other,
+            }
+        }
     }
     let provider = req.provider.to_string();
     let tries = order(&provider, keys);
@@ -210,6 +248,16 @@ mod tests {
         assert!(rest_for(&anyhow!("error sending request")).is_none());
         // The message reads the same as before.
         assert_eq!(api(429, "slow").to_string(), "X returned 429 Too Many Requests: slow");
+    }
+
+    #[test]
+    fn retries_only_passing_failures() {
+        assert!(is_transient(&api(529, "Overloaded")));
+        assert!(is_transient(&api(429, "slow down")));
+        assert!(!is_transient(&api(429, "You exceeded your current quota")));
+        assert!(!is_transient(&api(401, "bad key")));
+        assert!(!is_transient(&api(400, "messages: field required")));
+        assert!(is_transient(&anyhow!("Anthropic stream error: Overloaded")));
     }
 
     #[test]

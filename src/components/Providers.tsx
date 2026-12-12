@@ -5,6 +5,7 @@ import { modelLabel, type ModelInfo } from "../lib/models";
 import { customProviderId, forgetProvider, isModelEnabled, parseModelIds, setModelsEnabled } from "../lib/modelPrefs";
 import { useStore } from "../store";
 import { providerColor } from "./Composer";
+import { ConfirmButton } from "./ConfirmButton";
 import "./providers.css";
 
 /** Settings > Providers & keys. */
@@ -159,6 +160,11 @@ function ConnectedCard({ p, onEdit }: { p: Provider; onEdit: () => void }) {
         void useStore.getState().loadModels(p.id, true);
       }
       await refresh();
+      // With its key gone the provider in use can't answer: switch to one that can.
+      if (!p.custom && p.needs_key && useStore.getState().settings?.provider === p.id) {
+        const next = fallbackChoice(p.id);
+        if ("provider" in next) await update(next);
+      }
     } catch (e) {
       notify(String(e));
     }
@@ -187,9 +193,9 @@ function ConnectedCard({ p, onEdit }: { p: Provider; onEdit: () => void }) {
             </button>
           )}
           {(p.has_key || p.custom) && (
-            <button className="icon-btn sm" title={p.custom ? "Remove provider" : keyCount > 1 ? "Remove all keys" : "Remove key"} onClick={() => void remove()}>
+            <ConfirmButton label={p.custom ? "Remove provider" : keyCount > 1 ? "Remove all keys" : "Remove key"} confirmLabel="Remove?" onConfirm={() => void remove()}>
               <Trash2 size={13} />
-            </button>
+            </ConfirmButton>
           )}
         </div>
       </div>
@@ -451,9 +457,9 @@ function KeyList({ p }: { p: Provider }) {
                 </button>
               </>
             )}
-            <button className="icon-btn xs" title="Remove this key" disabled={busy} onClick={() => void run(() => api.deleteApiKey(p.id, i), `Removed key ${i + 1}`)}>
+            <ConfirmButton className="icon-btn xs" label="Remove this key" confirmLabel="Remove?" disabled={busy} onConfirm={() => void run(() => api.deleteApiKey(p.id, i), `Removed key ${i + 1}`)}>
               <Trash2 size={12} />
-            </button>
+            </ConfirmButton>
           </li>
         ))}
       </ol>

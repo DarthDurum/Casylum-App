@@ -71,6 +71,12 @@ export function Palette() {
     return cmds.filter((c) => words.every((w) => (c.label + " " + (c.hint ?? "")).toLowerCase().includes(w))).slice(0, 40);
   }, [q, cmds]);
 
+  // Keep the highlighted command in view while moving with the arrow keys.
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    list.current?.querySelector(".palette-item.on")?.scrollIntoView({ block: "nearest" });
+  }, [i]);
+
   const run = (c?: Cmd) => {
     if (!c) return;
     st().setModal(null);
@@ -93,12 +99,12 @@ export function Palette() {
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") (e.preventDefault(), setI((x) => Math.min(x + 1, filtered.length - 1)));
               else if (e.key === "ArrowUp") (e.preventDefault(), setI((x) => Math.max(x - 1, 0)));
-              else if (e.key === "Enter") run(filtered[i]);
+              else if (e.key === "Enter") (e.preventDefault(), run(filtered[i]));
               else if (e.key === "Escape") st().setModal(null);
             }}
           />
         </div>
-        <div className="palette-list">
+        <div className="palette-list" ref={list} role="listbox">
           {filtered.map((c, idx) => (
             <button key={c.id} className={`palette-item ${idx === i ? "on" : ""}`} onMouseEnter={() => setI(idx)} onClick={() => run(c)}>
               <span>{c.label}</span>

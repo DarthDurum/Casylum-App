@@ -15,6 +15,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const [pid, setPid] = useState("anthropic");
   const [key, setKey] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const settings = useStore((s) => s.settings);
   const current = providers.find((x) => x.id === settings?.provider);
   const connected = providers.some((p) => p.has_key) || (!!current?.url_setting && !current.needs_key);
@@ -26,7 +27,9 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const p = providers.find((x) => x.id === pid);
 
   const saveKey = async () => {
+    if (busy) return;
     setErr(null);
+    setBusy(true);
     try {
       if (p?.needs_key) {
         if (!key.trim()) return setErr("Paste a key to continue.");
@@ -38,6 +41,8 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
       setStep(2);
     } catch (e) {
       setErr(String(e));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -88,8 +93,8 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                 </a>
               )}
               <div className="spacer" />
-              <button className="btn primary" onClick={saveKey}>
-                Continue <ArrowRight size={14} />
+              <button className="btn primary" onClick={saveKey} disabled={busy}>
+                {busy ? "Checking…" : "Continue"} <ArrowRight size={14} />
               </button>
             </div>
             <p className="muted small lock-note">

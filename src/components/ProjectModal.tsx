@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, basename } from "../lib/api";
 import { useStore } from "../store";
 import { Modal } from "./Modal";
+import { ConfirmButton } from "./ConfirmButton";
 
 /** Create or edit a project: a name, an optional folder and instructions. */
 export function ProjectModal() {
@@ -26,7 +27,7 @@ export function ProjectModal() {
   };
 
   const save = async () => {
-    if (!name.trim()) return;
+    if (!name.trim() || busy) return;
     setBusy(true);
     try {
       const st = useStore.getState();
@@ -106,9 +107,9 @@ export function ProjectModal() {
         </label>
         <div className="form-actions">
           {editing && (
-            <button className="btn ghost danger" onClick={remove}>
-              <Trash2 size={14} /> Delete project
-            </button>
+            <ConfirmButton className="btn ghost danger" label="Delete project (its chats are kept)" confirmLabel="· click again" onConfirm={() => void remove()}>
+              <Trash2 size={14} /> {"Delete project"}
+            </ConfirmButton>
           )}
           <div className="spacer" />
           <button className="btn" onClick={close}>
