@@ -84,6 +84,7 @@ fn to_wire(messages: &[Message]) -> Vec<Value> {
                     }
                     Block::File { name, text } => Some(json!({"type": "text", "text": file_as_text(name, text)})),
                     Block::Compaction { content } => Some(json!({"type": "compaction", "content": content})),
+                    Block::Interrupted { .. } => None,
                 })
                 .collect();
             if content.is_empty() {

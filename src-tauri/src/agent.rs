@@ -283,7 +283,7 @@ fn chat_prompt() -> String {
 /// request; storage keeps them apart.
 fn wire_messages(messages: &[Message]) -> Vec<Message> {
     let mut out: Vec<Message> = Vec::with_capacity(messages.len());
-    for m in messages {
+    for m in &with_interruption_notes(messages) {
         match out.last_mut() {
             Some(last) if last.role == Role::User && m.role == Role::User => {
                 let mut all = std::mem::take(&mut last.content);
@@ -297,6 +297,109 @@ fn wire_messages(messages: &[Message]) -> Vec<Message> {
         }
     }
     out
+}
+
+/// How much cut-off reasoning is handed back to the model. The end matters
+/// most: it is what the model was doing when the run stopped.
+const MAX_CUT_THINKING: usize = 24_000;
+
+/// Replace each `Interrupted` marker with a note to the model. Providers
+/// refuse or ignore reasoning that isn't signed or complete, so what the
+/// model was thinking when it was cut off has to go back as plain text.
+fn with_interruption_notes(messages: &[Message]) -> Vec<Message> {
+    let mut out: Vec<Message> = Vec::with_capacity(messages.len());
+    for (i, m) in messages.iter().enumerate() {
+        let Some((by_user, tool)) = m.content.iter().find_map(|b| match b {
+            Block::Interrupted { by_user, tool } => Some((*by_user, tool.as_deref())),
+            _ => None,
+        }) else {
+            out.push(m.clone());
+            continue;
+        };
+        // Stopped mid-reply, the reasoning is in this message. Stopped while
+        // tools ran, it is in the reply that called them.
+        let source = if m.role == Role::Assistant { Some(m) } else { i.checked_sub(1).map(|p| &messages[p]).filter(|p| p.role == Role::Assistant) };
+        let note = Block::Text { text: interruption_note(by_user, tool, source.map_or(&[], |s| &s.content)) };
+        let mut content: Vec<Block> = m.content.iter().filter(|b| !matches!(b, Block::Interrupted { .. })).cloned().collect();
+        if m.role == Role::User {
+            content.push(note);
+            out.push(Message { role: Role::User, content });
+            continue;
+        }
+        // Only the reply's text can be replayed as the model's own words.
+        content.retain(|b| matches!(b, Block::Text { text } if !text.trim().is_empty()));
+        if !content.is_empty() {
+            out.push(Message { role: Role::Assistant, content });
+        }
+        out.push(Message { role: Role::User, content: vec![note] });
+    }
+    out
+}
+
+fn interruption_note(by_user: bool, tool: Option<&str>, content: &[Block]) -> String {
+    let mut s = String::from("<interrupted>\n");
+    s.push_str(if by_user {
+        "The user pressed Stop while you were working, so your last step was cut off."
+    } else {
+        "An error cut off your last step before you finished."
+    });
+    if let Some(t) = tool {
+        s.push_str(&format!(" You were writing a call to {t}; it did not run."));
+    }
+    // Signed reasoning is replayed by the adapter itself.
+    let thinking = content
+        .iter()
+        .filter_map(|b| match b {
+            Block::Thinking { thinking, signature } if signature.as_deref().unwrap_or("").is_empty() => Some(thinking.trim()),
+            _ => None,
+        })
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    if !thinking.is_empty() {
+        let skip = thinking.chars().count().saturating_sub(MAX_CUT_THINKING);
+        let tail: String = thinking.chars().skip(skip).collect();
+        s.push_str(&format!("\nYour thinking up to that point:\n<thinking_so_far>\n{}{tail}\n</thinking_so_far>", if skip > 0 { "…" } else { "" }));
+    }
+    s.push_str("\nThis note is from the app, not the user. Follow the user's next message. If it continues this work, pick up from here instead of starting over.\n</interrupted>");
+    s
+}
+
+/// What a reply has streamed so far, kept so that stopping it or losing the
+/// connection doesn't throw it away.
+#[derive(Default)]
+struct CutOff {
+    thinking: String,
+    text: String,
+    tool: Option<String>,
+}
+
+impl CutOff {
+    fn add(&mut self, d: &StreamDelta) {
+        match d {
+            StreamDelta::Text(t) => self.text.push_str(t),
+            StreamDelta::Thinking(t) => self.thinking.push_str(t),
+            StreamDelta::ToolStarted { name } => self.tool = Some(name.clone()),
+        }
+    }
+
+    /// The unfinished reply as a message, or `None` if nothing had arrived.
+    fn into_message(self, by_user: bool) -> Option<Message> {
+        let mut content = vec![];
+        if !self.thinking.trim().is_empty() {
+            // No signature: it only arrives with a finished block, and the
+            // reasoning goes back to the model in the note instead.
+            content.push(Block::Thinking { thinking: self.thinking, signature: None });
+        }
+        if !self.text.trim().is_empty() {
+            content.push(Block::Text { text: self.text });
+        }
+        if content.is_empty() && self.tool.is_none() {
+            return None;
+        }
+        content.push(Block::Interrupted { by_user, tool: self.tool });
+        Some(Message { role: Role::Assistant, content })
+    }
 }
 
 fn pc_prompt(home: &Path) -> String {
@@ -458,6 +561,13 @@ async fn drive(
         Ok(checkpoint.len())
     };
 
+    let keep_partial = |session: &mut Session, partial: &Mutex<CutOff>, by_user: bool| {
+        if let Some(m) = std::mem::take(&mut *partial.lock()).into_message(by_user) {
+            session.messages.push(m.clone());
+            emit(app, AgentEvent::Message { session_id: sid.clone(), message: m });
+        }
+    };
+
     // Set when the model's tool call couldn't be read; sent once with the
     // next request (not saved) so the model tries again.
     let mut nudge: Option<&str> = None;
@@ -506,7 +616,10 @@ async fn drive(
         };
         let app2 = app.clone();
         let sid2 = sid.clone();
+        let partial = Arc::new(Mutex::new(CutOff::default()));
+        let partial2 = partial.clone();
         let mut on_delta = move |d: StreamDelta| {
+            partial2.lock().add(&d);
             let ev = match d {
                 StreamDelta::Text(text) => AgentEvent::TextDelta { session_id: sid2.clone(), text },
                 StreamDelta::Thinking(text) => AgentEvent::ThinkingDelta { session_id: sid2.clone(), text },
@@ -525,11 +638,15 @@ async fn drive(
         let keys = tokio::task::spawn_blocking(move || crate::keys::list(&provider_id)).await.unwrap_or_default();
         let turn = tokio::select! {
             r = providers::failover::stream_turn_with_keys(http, req, &keys, &mut on_delta, &mut on_switch) => r,
-            _ = cancel.cancelled() => return finish(&mut session, &checkpoint),
+            _ = cancel.cancelled() => {
+                keep_partial(&mut session, &partial, true);
+                return finish(&mut session, &checkpoint);
+            }
         };
         let turn = match turn {
             Ok(t) => t,
             Err(e) => {
+                keep_partial(&mut session, &partial, false);
                 finish(&mut session, &checkpoint)?;
                 return Err(e);
             }
@@ -674,6 +791,9 @@ async fn drive(
             emit(app, AgentEvent::ToolResult { session_id: sid.clone(), block: block.clone() });
             results.push(block);
         }
+        if cancel.is_cancelled() {
+            results.push(Block::Interrupted { by_user: true, tool: None });
+        }
         let msg = Message { role: Role::User, content: results };
         session.messages.push(msg.clone());
         session.updated_at = now();
@@ -700,6 +820,86 @@ mod tests {
         assert_eq!(w.len(), 3);
         assert!(matches!(&w[2].content[0], Block::ToolResult { .. }));
         assert!(matches!(&w[2].content[2], Block::Text { text } if text == "three"));
+    }
+
+    fn text_of(b: &Block) -> &str {
+        match b {
+            Block::Text { text } => text,
+            other => panic!("expected text, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn stopping_mid_reply_keeps_text_and_thinking() {
+        let mut cut = CutOff::default();
+        cut.add(&StreamDelta::Thinking("The bug is in ".into()));
+        cut.add(&StreamDelta::Thinking("parse_date.".into()));
+        cut.add(&StreamDelta::Text("I found it".into()));
+        cut.add(&StreamDelta::ToolStarted { name: "edit_file".into() });
+        let saved = cut.into_message(true).unwrap();
+        // It must survive being written to disk and read back.
+        let saved: Message = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        let w = wire_messages(&[Message::user_text("fix it"), saved, Message::user_text("go on")]);
+        assert_eq!(w.len(), 3);
+        assert_eq!(w[1].role, Role::Assistant);
+        assert_eq!(w[1].content.len(), 1);
+        assert_eq!(text_of(&w[1].content[0]), "I found it");
+        let note = text_of(&w[2].content[0]);
+        assert!(note.contains("The bug is in parse_date.") && note.contains("edit_file") && note.contains("pressed Stop"), "{note}");
+        assert_eq!(text_of(&w[2].content[1]), "go on");
+    }
+
+    #[test]
+    fn stopping_while_only_thinking_keeps_roles_alternating() {
+        let mut cut = CutOff::default();
+        cut.add(&StreamDelta::Thinking("plan A".into()));
+        let w = wire_messages(&[Message::user_text("fix it"), cut.into_message(false).unwrap(), Message::user_text("go on")]);
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].content.len(), 3);
+        assert!(text_of(&w[0].content[1]).contains("plan A"));
+        assert!(CutOff::default().into_message(true).is_none());
+    }
+
+    #[test]
+    fn stopping_a_tool_hands_back_unsigned_thinking_only() {
+        let chat = |signature: Option<String>| {
+            vec![
+                Message::user_text("fix it"),
+                Message {
+                    role: Role::Assistant,
+                    content: vec![
+                        Block::Thinking { thinking: "run the tests".into(), signature },
+                        Block::ToolUse { id: "t".into(), name: "x".into(), input: json!({}), provider_meta: None },
+                    ],
+                },
+                Message {
+                    role: Role::User,
+                    content: vec![
+                        Block::ToolResult { tool_use_id: "t".into(), content: "Stopped by the user.".into(), is_error: true, meta: None },
+                        Block::Interrupted { by_user: true, tool: None },
+                    ],
+                },
+                Message::user_text("go on"),
+            ]
+        };
+        let w = wire_messages(&chat(None));
+        assert_eq!(w.len(), 3);
+        assert!(matches!(&w[2].content[0], Block::ToolResult { .. }));
+        assert!(text_of(&w[2].content[1]).contains("run the tests"));
+        assert_eq!(text_of(&w[2].content[2]), "go on");
+        // Signed reasoning is replayed as is, so the note doesn't repeat it.
+        let w = wire_messages(&chat(Some("SIG".into())));
+        assert!(!text_of(&w[2].content[1]).contains("run the tests"));
+        assert!(matches!(&w[1].content[0], Block::Thinking { signature: Some(_), .. }));
+    }
+
+    #[test]
+    fn long_cut_off_thinking_keeps_its_end() {
+        let mut cut = CutOff::default();
+        cut.add(&StreamDelta::Thinking(format!("START{}END", "ü".repeat(MAX_CUT_THINKING))));
+        let w = wire_messages(&[cut.into_message(true).unwrap()]);
+        let note = text_of(&w[0].content[0]);
+        assert!(note.contains("END\n") && !note.contains("START"));
     }
 }
 

@@ -15,7 +15,9 @@ export type Block =
   | { type: "image"; name: string; media_type: string; data: string }
   | { type: "file"; name: string; text: string }
   /** Server-written summary of the turns before it (Claude compaction). */
-  | { type: "compaction"; content: string };
+  | { type: "compaction"; content: string }
+  /** Where a run was stopped or failed mid-reply. The core tells the model about it. */
+  | { type: "interrupted"; by_user: boolean; tool?: string };
 
 /** Something the user attached to a message: an image or a text file. */
 export type Attachment = Extract<Block, { type: "image" | "file" }>;
