@@ -503,6 +503,8 @@ function MessageView({ message, results }: { message: Message; results: ReturnTy
             <div className="compaction-note" title={g.block.content}>
               Earlier messages were summarized to save tokens. Hover to read the summary.
             </div>
+          ) : g.block.type === "interrupted" ? (
+            <div className="compaction-note" style={{ cursor: "default" }}>{g.block.by_user ? "Stopped here. The model remembers this part." : "Cut off by an error. The model remembers this part."}</div>
           ) : null}
         </Fragment>
       ))}

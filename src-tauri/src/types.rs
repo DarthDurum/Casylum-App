@@ -59,6 +59,15 @@ pub enum Block {
     Compaction {
         content: String,
     },
+    /// Marks where a run was cut off: by the Stop button, or by an error in
+    /// the middle of a reply. Never sent as is: `wire_messages` turns it into
+    /// a note that hands the model back its unfinished reasoning.
+    Interrupted {
+        by_user: bool,
+        /// A tool call that was still being written, so it never ran.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<String>,
+    },
 }
 
 impl Block {
