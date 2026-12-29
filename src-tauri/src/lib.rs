@@ -6,6 +6,11 @@ mod projects;
 mod providers;
 mod settings;
 mod skills;
+mod commands;
+mod frontmatter;
+mod hooks;
+mod plugins;
+mod subagents;
 mod pricing;
 mod terminal;
 mod tools;
@@ -475,6 +480,9 @@ fn mcp_put_server(st: State<'_, App>, name: String, server: Value, previous: Opt
 
 #[tauri::command]
 fn mcp_remove_server(st: State<'_, App>, name: String) -> Res<()> {
+    if let Some((plugin, _)) = st.mcp.plugin_of(&name) {
+        return Err(format!("{name} comes with the plugin {plugin}. Remove the plugin instead."));
+    }
     mcp::config::remove_server(&name).map_err(e)?;
     st.mcp.sync();
     Ok(())
@@ -482,15 +490,19 @@ fn mcp_remove_server(st: State<'_, App>, name: String) -> Res<()> {
 
 #[tauri::command]
 fn mcp_set_enabled(st: State<'_, App>, name: String, enabled: bool) -> Res<()> {
-    mcp::config::set_disabled(&name, !enabled).map_err(e)?;
+    match st.mcp.plugin_of(&name) {
+        Some((plugin, key)) => plugins::Store::default().set_server_enabled(&plugin, &key, enabled).map_err(e)?,
+        None => mcp::config::set_disabled(&name, !enabled).map_err(e)?,
+    }
     st.mcp.sync();
     Ok(())
 }
 
-/// Bring in servers from Claude Desktop, Claude Code, Cursor or Windsurf.
+/// Bring in servers from Claude Desktop, Claude Code, Codex, Cursor and other
+/// apps, and from the chat folder's own config files.
 #[tauri::command]
-fn mcp_import_apps(st: State<'_, App>) -> Res<mcp::config::ImportReport> {
-    let r = mcp::config::import_from_apps().map_err(e)?;
+fn mcp_import_apps(st: State<'_, App>, project: Option<String>) -> Res<mcp::config::ImportReport> {
+    let r = mcp::config::import_from_apps(project.as_deref()).map_err(e)?;
     st.mcp.sync();
     Ok(r)
 }
@@ -573,6 +585,99 @@ fn skills_paths(project: Option<String>) -> Value {
         "global": skills::global_dir().to_string_lossy(),
         "project": project.filter(|p| !p.is_empty()).map(|p| skills::project_dir(&p).to_string_lossy().to_string()),
     })
+}
+
+// ---------- plugins ----------
+
+#[tauri::command]
+fn plugin_list() -> Vec<plugins::PluginInfo> {
+    plugins::Store::default().list()
+}
+
+/// Fetch what the user pointed at: a plugin to confirm, or a marketplace.
+#[tauri::command]
+async fn plugin_inspect(st: State<'_, App>, source: String) -> Res<plugins::Inspection> {
+    let http = st.http.clone();
+    plugins::Store::default().inspect(&http, &source).await.map_err(|x| net::describe(&x))
+}
+
+#[tauri::command]
+async fn plugin_inspect_entry(st: State<'_, App>, marketplace: String, plugin: String) -> Res<plugins::Preview> {
+    let http = st.http.clone();
+    plugins::Store::default().inspect_entry(&http, &marketplace, &plugin).await.map_err(|x| net::describe(&x))
+}
+
+#[tauri::command]
+async fn plugin_inspect_update(st: State<'_, App>, name: String) -> Res<plugins::Inspection> {
+    let http = st.http.clone();
+    plugins::Store::default().inspect_update(&http, &name).await.map_err(|x| net::describe(&x))
+}
+
+/// Install what `plugin_inspect` staged, after the user saw what it contains.
+#[tauri::command]
+fn plugin_install(st: State<'_, App>, staging_id: String, config: std::collections::BTreeMap<String, String>) -> Res<String> {
+    let name = plugins::Store::default().install(&staging_id, config).map_err(e)?;
+    st.mcp.sync();
+    Ok(name)
+}
+
+#[tauri::command]
+fn plugin_discard(staging_id: String) {
+    plugins::Store::default().discard(&staging_id);
+}
+
+#[tauri::command]
+fn plugin_remove(st: State<'_, App>, name: String) -> Res<()> {
+    plugins::Store::default().remove(&name).map_err(e)?;
+    st.mcp.sync();
+    Ok(())
+}
+
+#[tauri::command]
+fn plugin_set_enabled(st: State<'_, App>, name: String, enabled: bool) -> Res<()> {
+    plugins::Store::default().set_enabled(&name, enabled).map_err(e)?;
+    st.mcp.sync();
+    Ok(())
+}
+
+#[tauri::command]
+fn plugin_set_config(st: State<'_, App>, name: String, config: std::collections::BTreeMap<String, String>) -> Res<()> {
+    plugins::Store::default().set_config(&name, config).map_err(e)?;
+    st.mcp.sync();
+    Ok(())
+}
+
+#[tauri::command]
+fn marketplace_list() -> Vec<plugins::Catalog> {
+    plugins::Store::default().marketplaces()
+}
+
+#[tauri::command]
+async fn marketplace_refresh(st: State<'_, App>, name: String) -> Res<plugins::Catalog> {
+    let http = st.http.clone();
+    plugins::Store::default().refresh_marketplace(&http, &name).await.map_err(|x| net::describe(&x))
+}
+
+#[tauri::command]
+fn marketplace_remove(name: String) -> Res<()> {
+    plugins::Store::default().remove_marketplace(&name).map_err(e)
+}
+
+/// What can be typed after "/".
+#[tauri::command]
+fn commands_list(st: State<'_, App>, project: Option<String>) -> Vec<commands::Command> {
+    let mut out = commands::list(project.as_deref(), &settings::load().disabled_skills);
+    for (server, p) in st.mcp.prompts() {
+        out.push(commands::Command {
+            name: format!("{server}:{}", p.name),
+            description: p.description,
+            hint: p.args.iter().map(|a| format!("[{a}]")).collect::<Vec<_>>().join(" "),
+            kind: "prompt".into(),
+            source: server,
+            body: Default::default(),
+        });
+    }
+    out
 }
 
 // ---------- terminal ----------
@@ -676,6 +781,19 @@ pub fn run() {
             skill_delete,
             skill_toggle,
             skills_paths,
+            plugin_list,
+            plugin_inspect,
+            plugin_inspect_entry,
+            plugin_inspect_update,
+            plugin_install,
+            plugin_discard,
+            plugin_remove,
+            plugin_set_enabled,
+            plugin_set_config,
+            marketplace_list,
+            marketplace_refresh,
+            marketplace_remove,
+            commands_list,
             pty_spawn,
             pty_write,
             pty_resize,

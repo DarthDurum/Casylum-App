@@ -3376,3 +3376,26 @@ body.dragging .panel-drag {
   font-weight: 400;
   user-select: none;
 }
+
+/* ---------- the "/" command list above the message box ---------- */
+
+.menu.up.slash-menu {
+  left: 0;
+  right: 0;
+  max-height: 320px;
+}
+.slash-menu .menu-item.picked {
+  background: var(--hover);
+}
+.slash-menu .mi-main {
+  min-width: 0;
+}
+.slash-menu small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.skill-meta .tag {
+  margin-left: 6px;
+}

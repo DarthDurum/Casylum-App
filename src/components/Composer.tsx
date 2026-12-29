@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ArrowUp, Brain, Check, ChevronDown, Paperclip, RefreshCw, Shield, ShieldCheck, ShieldOff, Square } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import type { Attachment, PermissionMode, Provider } from "../lib/api";
+import { api, type Attachment, type PermissionMode, type Provider, type SlashCommand } from "../lib/api";
 import { AttachmentRow, readPastedImages, readPaths } from "./Attachments";
 import { THINKING_LABELS, effectiveThinking, modelLabel, resolveTypedModel, thinkingLevels, type ModelInfo } from "../lib/models";
 import { isModelEnabled } from "../lib/modelPrefs";
@@ -29,6 +29,32 @@ export function Composer() {
   const [dropping, setDropping] = useState(false);
   const [menu, setMenu] = useState<null | "model" | "mode" | "thinking">(null);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const project = useStore((s) => s.project) ?? undefined;
+
+  // "/" at the start opens the list of commands and skills.
+  const typed = /^\/([^\s/]*)$/.exec(text)?.[1];
+  const [commands, setCommands] = useState<SlashCommand[]>([]);
+  const [pick, setPick] = useState(0);
+  const [dismissed, setDismissed] = useState(false);
+  const slashing = typed !== undefined && !dismissed;
+  useEffect(() => {
+    if (text === "") setDismissed(false);
+    if (typed === undefined) return;
+    let live = true;
+    api
+      .commandsList(project)
+      .then((c) => live && setCommands(c))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [typed === undefined, project]);
+  useEffect(() => setPick(0), [typed]);
+  const matches = slashing ? rank(commands, typed!) : [];
+  const choose = (c: SlashCommand) => {
+    setText(`/${c.name} `);
+    ta.current?.focus();
+  };
 
   const add = (more: Attachment[]) => {
     if (more.length) setAtts((a) => [...a, ...more]);
@@ -116,6 +142,32 @@ export function Composer() {
     <div className="composer-wrap">
       <div className={`composer ${chat.running ? "busy" : ""} ${dropping ? "dropping" : ""}`}>
         {dropping && <div className="drop-hint">Drop files to attach</div>}
+        {matches.length > 0 && (
+          <div className="menu up slash-menu" role="listbox" aria-label="Commands">
+            {matches.map((c, i) => (
+              <button
+                key={c.name}
+                id={`slash-${i}`}
+                role="option"
+                aria-selected={i === pick}
+                className={`menu-item ${i === pick ? "picked" : ""}`}
+                onMouseEnter={() => setPick(i)}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  choose(c);
+                }}
+              >
+                <span className="mi-main">
+                  <span>
+                    /{c.name} {c.hint && <span className="muted">{c.hint}</span>}
+                  </span>
+                  <small>{c.description}</small>
+                </span>
+                <span className="tag">{c.kind === "command" ? c.source : c.kind}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <AttachmentRow items={atts} onRemove={(i) => setAtts((a) => a.filter((_, j) => j !== i))} />
         <textarea
           ref={ta}
@@ -129,6 +181,27 @@ export function Composer() {
             void readPastedImages(files, notify).then(add);
           }}
           onKeyDown={(e) => {
+            if (matches.length && !e.nativeEvent.isComposing) {
+              const move = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+              if (move) {
+                e.preventDefault();
+                const next = (pick + move + matches.length) % matches.length;
+                setPick(next);
+                document.getElementById(`slash-${next}`)?.scrollIntoView({ block: "nearest" });
+                return;
+              }
+              // Enter on a fully typed name sends it; otherwise it completes it.
+              if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && matches[pick]?.name !== typed)) {
+                e.preventDefault();
+                choose(matches[pick]);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setDismissed(true);
+                return;
+              }
+            }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               submit();
@@ -235,6 +308,21 @@ export function Composer() {
       </div>
     </div>
   );
+}
+
+/** Names that start with what was typed come first, then ones containing it. */
+function rank(commands: SlashCommand[], typed: string) {
+  const t = typed.toLowerCase();
+  const score = (c: SlashCommand) => {
+    const n = c.name.toLowerCase();
+    return n.startsWith(t) ? 0 : n.split(":").pop()!.startsWith(t) ? 1 : n.includes(t) ? 2 : 3;
+  };
+  return commands
+    .map((c) => [score(c), c] as const)
+    .filter(([s]) => s < 3)
+    .sort((a, b) => a[0] - b[0])
+    .map(([, c]) => c)
+    .slice(0, 50);
 }
 
 function ModelMenu({ close }: { close: () => void }) {

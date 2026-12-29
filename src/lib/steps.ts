@@ -34,6 +34,14 @@ export function stepLabel(t: ToolUse, r?: ToolResult): { verb: string; target: s
       return { verb: "Updated", target: "plan" };
     case "use_skill":
       return { verb: "Loaded skill", target: i.name ?? "" };
+    case "run_agent": {
+      const n = r?.meta?.steps?.length;
+      return { verb: "Agent", target: `${i.agent ?? ""}: ${short(String(i.task ?? "").replace(/\s+/g, " "), 56)}`, extra: n !== undefined ? `${n} step${n === 1 ? "" : "s"}` : undefined };
+    }
+    case "list_mcp_resources":
+      return { verb: "Listed resources", target: i.server ?? "all servers" };
+    case "read_mcp_resource":
+      return { verb: "Read resource", target: short(i.uri ?? "", 56), extra: i.server };
     default: {
       const mcp = mcpParts(t.name, r);
       if (mcp) return { verb: mcp.tool.replace(/_/g, " "), target: firstArg(i), extra: mcp.server };

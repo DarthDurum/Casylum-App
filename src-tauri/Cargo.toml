@@ -1,6 +1,6 @@
 [package]
 name = "casylum"
-version = "0.5.4"
+version = "0.6.0"
 description = "Casylum: a calm, fast desktop AI coding agent"
 edition = "2021"
 license = "Apache-2.0"
@@ -36,6 +36,9 @@ base64 = "0.22"
 sha2 = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+toml = "0.8"
+flate2 = "1"
+tar = "0.4"
 
 [profile.release]
 codegen-units = 1

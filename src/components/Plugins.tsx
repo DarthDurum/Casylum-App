@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { useStore } from "../store";
 import { ConfirmButton } from "./ConfirmButton";
 import { Modal } from "./Modal";
+import { BundleBrowser, InstalledBundles } from "./Bundles";
 import {
   PLUGINS,
   applyValues,
@@ -79,6 +80,7 @@ export function PluginCatalog() {
   const [values, setValues] = useState<FieldValues>({});
   const [busy, setBusy] = useState<null | "install" | "signin">(null);
   const [useToken, setUseToken] = useState(false);
+  const [tab, setTab] = useState<"plugins" | "apps">("plugins");
   // Whether this build has Casylum's Google sign-in (for Gmail).
   const [google, setGoogle] = useState(true);
   useEffect(() => {
@@ -218,8 +220,31 @@ export function PluginCatalog() {
     );
   }
 
+  const tabs = (
+    <div className="bd-tabs seg">
+      <button className={tab === "plugins" ? "on" : ""} onClick={() => setTab("plugins")}>
+        Plugins and skills
+      </button>
+      <button className={tab === "apps" ? "on" : ""} onClick={() => setTab("apps")}>
+        App connections
+      </button>
+    </div>
+  );
+
+  if (tab === "plugins")
+    return (
+      <Modal title="Plugin catalog" onClose={() => setModal(null)} wide>
+        <div className="bd-pane">
+          {tabs}
+          <BundleBrowser onInstalled={manage} />
+        </div>
+      </Modal>
+    );
+
   return (
     <Modal title="Plugin catalog" onClose={() => setModal(null)} wide>
+      <div className="bd-pane">
+      {tabs}
       <div className="pl-catalog">
         <div className="pl-toolbar">
           <label className="pv-search">
@@ -270,7 +295,8 @@ export function PluginCatalog() {
           })}
           {shown.length === 0 && <p className="muted small">No plugins match.</p>}
         </div>
-        <p className="muted small pl-foot">Plugins are MCP servers with the setup done for you. For anything not listed, add it yourself under Settings › MCP servers.</p>
+        <p className="muted small pl-foot">These are MCP servers with the setup done for you. For anything not listed, add it yourself under Settings › MCP servers.</p>
+      </div>
       </div>
     </Modal>
   );
@@ -283,6 +309,7 @@ const STATE: Record<string, string> = { connected: "Connected", connecting: "Con
 export function PluginsPane() {
   const notify = useStore((s) => s.notify);
   const { installed, loaded, reload } = useInstalledPlugins();
+  const [bundles, setBundles] = useState<number | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [values, setValues] = useState<FieldValues>({});
   const [signing, setSigning] = useState<string | null>(null);
@@ -348,18 +375,19 @@ export function PluginsPane() {
   return (
     <>
       <div className="pane-head">
-        <p className="muted small">Plugins connect the agent to your apps, like email, Slack and GitHub. Turn them on and off here. Find new ones in the catalog.</p>
+        <p className="muted small">Plugins add skills, commands, agents and app connections such as email, Slack and GitHub. Turn them on and off here. Find new ones in the catalog.</p>
         <div className="pane-actions">
           <button className="btn sm" onClick={() => useStore.getState().setModal("catalog")}>
             <LayoutGrid size={13} /> Browse catalog
           </button>
         </div>
       </div>
-      {loaded && installed.length === 0 && (
+      <InstalledBundles onCount={setBundles} />
+      {loaded && installed.length === 0 && bundles === 0 && (
         <div className="mcp-empty">
           <Puzzle size={20} />
           <p>No plugins yet.</p>
-          <small className="muted">Open the catalog to add Zapier, Gmail, Outlook, Slack, GitHub and more.</small>
+          <small className="muted">Open the catalog to add a plugin from GitHub or a marketplace, or connect Gmail, Slack, GitHub and more.</small>
         </div>
       )}
       {installed.map((i) => {

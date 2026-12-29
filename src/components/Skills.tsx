@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, FileUp, FolderGit2, Globe, Plus, Sparkles, Trash2 } from "lucide-react";
+import { ArrowLeft, FileUp, FolderGit2, Globe, Plus, Puzzle, Sparkles, Trash2 } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api, type Skill } from "../lib/api";
@@ -57,7 +57,7 @@ export function SkillsPane({ onEditing, onDirty }: { onEditing: (editing: boolea
   const notify = useStore((s) => s.notify);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [sel, setSel] = useState<Skill | null>(null);
-  const [draft, setDraft] = useState<{ scope: Scope; name: string; content: string; isNew: boolean } | null>(null);
+  const [draft, setDraft] = useState<{ scope: Skill["scope"]; name: string; content: string; isNew: boolean; readOnly?: boolean } | null>(null);
   // The text as last opened or saved, to tell whether leaving loses edits.
   const [saved, setSaved] = useState<string | null>(null);
   const dirty = !!draft && draft.content !== saved;
@@ -70,22 +70,23 @@ export function SkillsPane({ onEditing, onDirty }: { onEditing: (editing: boolea
   useEffect(() => {
     void load();
   }, [project]);
-  useEffect(() => onEditing(!!draft), [draft]);
-  useEffect(() => onDirty?.(dirty), [dirty]);
+  // Braces: an effect must not return what the callbacks return.
+  useEffect(() => void onEditing(!!draft), [draft]);
+  useEffect(() => void onDirty?.(dirty), [dirty]);
 
   const openSkill = async (s: Skill) => {
     try {
       const content = await api.skillRead(s.dir);
       setSel(s);
       setSaved(content);
-      setDraft({ scope: s.scope, name: s.name, content, isNew: false });
+      setDraft({ scope: s.scope, name: s.name, content, isNew: false, readOnly: !s.editable });
     } catch (e) {
       notify(`Couldn't open ${s.name}: ${e}`);
     }
   };
 
   const save = async () => {
-    if (!draft) return;
+    if (!draft || draft.readOnly || draft.scope === "plugin") return;
     // A new skill must not silently replace one that already has its name.
     if (draft.isNew && skills.some((x) => x.scope === draft.scope && x.dir.replace(/\\/g, "/").split("/").pop() === draft.name)) {
       return notify(`A skill named ${draft.name} already exists here. Pick another name.`);
@@ -98,7 +99,7 @@ export function SkillsPane({ onEditing, onDirty }: { onEditing: (editing: boolea
       setDraft((d) => (d ? { ...d, isNew: false } : d));
       await load();
       // A skill made here can be deleted right away, like one that was opened.
-      if (!sel) setSel({ name: draft.name, description: "", scope: draft.scope, dir, enabled: true });
+      if (!sel) setSel({ name: draft.name, description: "", scope: draft.scope, dir, enabled: true, source: "casylum", editable: true });
     } catch (e) {
       notify(String(e));
     }
@@ -191,9 +192,10 @@ export function SkillsPane({ onEditing, onDirty }: { onEditing: (editing: boolea
           ) : (
             <span className="skill-title">{draft.name}</span>
           )}
-          <span className="tag">{draft.scope === "project" ? "This folder" : "All chats"}</span>
+          <span className="tag">{draft.scope === "project" ? "This folder" : draft.scope === "plugin" ? `Plugin: ${sel?.source}` : "All chats"}</span>
+          {draft.readOnly && <span className="muted small">Read only{draft.scope !== "plugin" && sel ? `, from .${sel.source}` : ""}</span>}
           <div className="spacer" />
-          {sel && (
+          {sel && !draft.readOnly && (
             <ConfirmButton
               className="icon-btn"
               label="Delete skill (removes its folder)"
@@ -212,26 +214,29 @@ export function SkillsPane({ onEditing, onDirty }: { onEditing: (editing: boolea
               <Trash2 size={14} />
             </ConfirmButton>
           )}
-          <button className="btn primary sm" onClick={save}>
-            Save
-          </button>
+          {!draft.readOnly && (
+            <button className="btn primary sm" onClick={save}>
+              Save
+            </button>
+          )}
         </div>
         <div className="skill-code">
-          <CodeView key={(sel?.dir ?? "new") + draft.scope} path="SKILL.md" value={draft.content} onChange={(content) => setDraft((d) => (d ? { ...d, content } : d))} />
+          <CodeView key={(sel?.dir ?? "new") + draft.scope} path="SKILL.md" value={draft.content} onChange={(content) => setDraft((d) => (d && !d.readOnly ? { ...d, content } : d))} />
         </div>
       </div>
     );
 
-  const groups: Array<[Scope, string]> = [
+  const groups: Array<[Skill["scope"], string]> = [
     ["project", "This chat's folder"],
     ["global", "All chats"],
+    ["plugin", "From plugins"],
   ];
 
   return (
     <>
       <div className="pane-head">
         <p className="muted small">
-          Skills are reusable instructions. The agent sees each skill's description and loads the full text when a task needs it. Claude Code-style skill folders (a SKILL.md, plus any scripts) work as they are. Import any .md file to make it a skill, or a .zip / .skill package, or drop the files here.
+          Skills are reusable instructions. The agent sees each skill's description and loads the full text when a task needs it; you can also run one by typing /name. Agent Skills folders from .claude, .agents, .codex and .gemini are picked up too. Import any .md file, or a .zip / .skill package, or drop the files here.
         </p>
         <div className="pane-actions">
           <ScopeButton
@@ -251,10 +256,11 @@ export function SkillsPane({ onEditing, onDirty }: { onEditing: (editing: boolea
       {groups.map(([scope, label]) => {
         const list = skills.filter((s) => s.scope === scope);
         if (scope === "project" && !project) return null;
+        if (scope === "plugin" && !list.length) return null;
         return (
           <div key={scope} className="skill-group">
             <div className="menu-label">
-              {scope === "project" ? <FolderGit2 size={12} /> : <Globe size={12} />} {label}
+              {scope === "project" ? <FolderGit2 size={12} /> : scope === "plugin" ? <Puzzle size={12} /> : <Globe size={12} />} {label}
             </div>
             {list.length === 0 && <div className="rail-empty">None yet</div>}
             {list.map((s) => (
@@ -268,7 +274,10 @@ export function SkillsPane({ onEditing, onDirty }: { onEditing: (editing: boolea
               >
                 <Sparkles size={13} />
                 <div className="skill-meta">
-                  <span>{s.name}</span>
+                  <span>
+                    {s.name}
+                    {s.scope !== "plugin" && s.source !== "casylum" && <span className="tag">.{s.source}</span>}
+                  </span>
                   <small>{s.description || "No description"}</small>
                 </div>
                 <label className="switch" onClick={(e) => e.stopPropagation()} title={s.enabled ? "On" : "Off"}>

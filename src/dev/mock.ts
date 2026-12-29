@@ -81,6 +81,29 @@ let settings: Settings = {
   custom_providers: [{ id: "custom-work-gateway-x1y2", name: "Work gateway", base_url: "https://llm.internal.example.com/v1", models: [] }],
 };
 
+const mockContents = {
+  skills: [
+    { name: "brainstorming", description: "Explore what the user wants before writing any code" },
+    { name: "systematic-debugging", description: "Use when encountering any bug or test failure, before proposing fixes" },
+    { name: "test-driven-development", description: "Write the failing test first, then the code" },
+  ],
+  commands: [{ name: "write-plan", description: "Turn a design into small, checkable steps" }],
+  agents: [{ name: "code-reviewer", description: "Reviews a finished step against the plan" }],
+  servers: [{ name: "linear", target: "https://mcp.linear.app/mcp" }, { name: "browser", target: "npx -y @playwright/mcp@latest" }],
+  hooks: [{ event: "SessionStart", matcher: "startup|clear|compact", command: '"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd" session-start' }],
+  context: [],
+  unsupported: ["output styles"],
+};
+const mockPreview = {
+  staging_id: "s1", name: "superpowers", display_name: "Superpowers", version: "6.0.0", description: "Core skills library: TDD, debugging, collaboration patterns.", format: "claude", source: "market:superpowers-marketplace/superpowers",
+  contents: mockContents, config: {}, replaces: null,
+  fields: [{ key: "LINEAR_API_KEY", title: "LINEAR_API_KEY", description: "Used by this plugin's MCP server.", sensitive: true, required: false, default: "" }],
+};
+const mockMarket = {
+  name: "claude-plugins-official", description: "Directory of popular Claude Code plugins", source: "anthropics/claude-plugins-official",
+  entries: ["github", "linear", "code-review", "frontend-design", "playwright", "figma", "sentry", "stripe", "notion"].map((n, i) => ({ name: n, category: ["development", "productivity", "design"][i % 3], description: `Connect Casylum to ${n}: skills, commands and an MCP server set up for you.`, installed: n === "linear" })),
+};
+
 const mockKeys = ["sk-…9f2c", "sk-…41ad", "sk-…c07e"];
 
 export function installMock() {
@@ -152,8 +175,9 @@ export function installMock() {
           return { id: args.id, project: settings.recent_projects[0], title: "", created_at: 0, updated_at: 0, provider: "anthropic", model: "claude-opus-5-5", messages: args.id === "s1" ? messages : [], runs: [], usage: { input_tokens: 48210, output_tokens: 3120, cached_tokens: 41000, cost_usd: 0.31, peak_turns: 3, context_tokens: 182400, context_window: 1000000, by_model: { "claude-fable-5-2": { input_tokens: 40210, output_tokens: 2620, cached_tokens: 36000, cost_usd: 0.27 }, "claude-opus-5-5": { input_tokens: 8000, output_tokens: 500, cached_tokens: 5000, cost_usd: 0.04 } } } };
         case "skills_list":
           return [
-            { name: "release-notes", description: "Write release notes from merged changes", scope: "project", dir: "/x/.casylum/skills/release-notes", enabled: true },
-            { name: "react-review", description: "Review React components for accessibility and performance", scope: "global", dir: "/home/.casylum/skills/react-review", enabled: true },
+            { name: "release-notes", description: "Write release notes from merged changes", scope: "project", dir: "/x/.casylum/skills/release-notes", enabled: true, source: "casylum", editable: true },
+            { name: "react-review", description: "Review React components for accessibility and performance", scope: "global", dir: "/home/.casylum/skills/react-review", enabled: true, source: "claude", editable: false },
+            { name: "superpowers:systematic-debugging", description: "Use when encountering any bug or test failure, before proposing fixes", scope: "plugin", dir: "/x/p/debug", enabled: true, source: "superpowers", editable: false },
           ];
         case "projects_list":
           return [
@@ -195,6 +219,21 @@ export function installMock() {
           return { available: true, signed_in: false };
         case "mcp_logs":
           return ["$ uvx mcp-server-postgres postgresql://localhost/shop", "Couldn't start"];
+        case "plugin_list":
+          return [{ name: "superpowers", display_name: "Superpowers", version: "6.0.0", description: "Core skills library: TDD, debugging, collaboration patterns.", format: "claude", source: "market:superpowers-marketplace/superpowers", marketplace: "superpowers-marketplace", enabled: true, config: {}, dir: "/x", fields: [], contents: mockContents }];
+        case "marketplace_list":
+          return [mockMarket];
+        case "plugin_inspect":
+          return args.source.includes("skills") || args.source.includes("market") ? { kind: "marketplace", catalog: mockMarket } : { kind: "plugin", preview: mockPreview };
+        case "plugin_inspect_entry":
+          return mockPreview;
+        case "commands_list":
+          return [
+            { name: "code-review:code-review", description: "Review the pending changes for bugs", hint: "[pr-number]", kind: "command", source: "code-review" },
+            { name: "deploy", description: "Ship the current branch to staging or production", hint: "[env]", kind: "command", source: "project" },
+            { name: "github:triage", description: "Triage open issues", hint: "[repo]", kind: "prompt", source: "github" },
+            { name: "release-notes", description: "Write release notes from merged changes", hint: "", kind: "skill", source: "project" },
+          ];
         case "skills_paths":
           return { global: "~/.casylum/skills", project: "shopfront/.casylum/skills" };
         case "skill_import_files":

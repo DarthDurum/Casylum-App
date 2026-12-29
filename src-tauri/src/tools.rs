@@ -152,6 +152,8 @@ pub struct ToolCtx<'a> {
     /// Full auto without a folder: paths may point anywhere on the computer.
     pub unrestricted: bool,
     pub disabled_skills: &'a [String],
+    /// Folders outside the project that may be read: skills and plugins.
+    pub read_roots: &'a [PathBuf],
     pub checkpoint: &'a mut Checkpoint,
 }
 
@@ -162,6 +164,20 @@ impl ToolCtx<'_> {
         } else {
             resolve(self.root, rel)
         }
+    }
+
+    /// Like `resolve`, but also lets the agent read the files a skill or
+    /// plugin ships. Links are followed first, so they can't lead elsewhere.
+    fn resolve_read(&self, rel: &str) -> Result<PathBuf> {
+        self.resolve(rel).or_else(|outside| {
+            let real = Path::new(rel).canonicalize().map_err(|_| anyhow!("{outside}"))?;
+            let allowed = self.read_roots.iter().filter_map(|r| r.canonicalize().ok()).any(|r| real.starts_with(r));
+            if Path::new(rel).is_absolute() && allowed {
+                Ok(real)
+            } else {
+                Err(outside)
+            }
+        })
     }
 }
 
@@ -291,7 +307,7 @@ pub async fn run(name: &str, input: &Value, ctx: &mut ToolCtx<'_>) -> ToolOutput
 
 fn read_file(input: &Value, ctx: &ToolCtx) -> Result<ToolOutput> {
     let rel = str_arg(input, "path")?;
-    let p = ctx.resolve(rel)?;
+    let p = ctx.resolve_read(rel)?;
     let bytes = std::fs::read(&p).map_err(|e| anyhow!("Cannot read {rel}: {e}"))?;
     if bytes.iter().take(8000).any(|b| *b == 0) {
         return Ok(ToolOutput::ok(format!("{rel} looks like a binary file ({} bytes).", bytes.len())));
@@ -316,7 +332,7 @@ fn read_file(input: &Value, ctx: &ToolCtx) -> Result<ToolOutput> {
 
 fn list_dir(input: &Value, ctx: &ToolCtx) -> Result<ToolOutput> {
     let rel = input["path"].as_str().unwrap_or(".");
-    let dir = ctx.resolve(rel)?;
+    let dir = ctx.resolve_read(rel)?;
     let depth = input["depth"].as_u64().unwrap_or(1).clamp(1, 4) as usize;
     let mut lines = vec![];
     for e in ignore::WalkBuilder::new(&dir).max_depth(Some(depth)).hidden(false).filter_entry(|e| e.file_name() != ".git").build().flatten() {
@@ -341,7 +357,7 @@ fn list_dir(input: &Value, ctx: &ToolCtx) -> Result<ToolOutput> {
 fn search(input: &Value, ctx: &ToolCtx) -> Result<ToolOutput> {
     let pattern = str_arg(input, "pattern")?;
     let re = regex::Regex::new(pattern).map_err(|e| anyhow!("Invalid regex: {e}"))?;
-    let dir = ctx.resolve(input["path"].as_str().unwrap_or("."))?;
+    let dir = ctx.resolve_read(input["path"].as_str().unwrap_or("."))?;
     let glob = match input["glob"].as_str().filter(|g| !g.is_empty()) {
         Some(g) => Some(globset::Glob::new(g)?.compile_matcher()),
         None => None,
@@ -590,7 +606,7 @@ mod tests {
         std::fs::write(root.join("a.txt"), "hello world\nhello again\n").unwrap();
         let mut cp = Checkpoint::new();
         let disabled: Vec<String> = vec![];
-        let mut ctx = ToolCtx { root: &root, unrestricted: false, disabled_skills: &disabled, checkpoint: &mut cp };
+        let mut ctx = ToolCtx { root: &root, unrestricted: false, disabled_skills: &disabled, read_roots: &[], checkpoint: &mut cp };
 
         // Ambiguous match is refused.
         let out = run("edit_file", &json!({"path": "a.txt", "old_string": "hello", "new_string": "bye"}), &mut ctx).await;
@@ -623,7 +639,7 @@ mod tests {
         std::fs::write(root.join("l.txt"), &latin1).unwrap();
         let mut cp = Checkpoint::new();
         let disabled: Vec<String> = vec![];
-        let mut ctx = ToolCtx { root: &root, unrestricted: false, disabled_skills: &disabled, checkpoint: &mut cp };
+        let mut ctx = ToolCtx { root: &root, unrestricted: false, disabled_skills: &disabled, read_roots: &[], checkpoint: &mut cp };
         let out = run("edit_file", &json!({"path": "w.txt", "old_string": "one\ntwo", "new_string": "uno\ndos"}), &mut ctx).await;
         assert!(!out.is_error, "{}", out.content);
         assert_eq!(std::fs::read_to_string(root.join("w.txt")).unwrap(), "uno\r\ndos\r\nthree\r\n");
@@ -639,7 +655,7 @@ mod tests {
         let root = tmp();
         let mut cp = Checkpoint::new();
         let disabled: Vec<String> = vec![];
-        let mut ctx = ToolCtx { root: &root, unrestricted: false, disabled_skills: &disabled, checkpoint: &mut cp };
+        let mut ctx = ToolCtx { root: &root, unrestricted: false, disabled_skills: &disabled, read_roots: &[], checkpoint: &mut cp };
         let out = run("run_command", &json!({"command": "echo hi && exit 3"}), &mut ctx).await;
         assert!(out.is_error);
         assert!(out.content.contains("Exit code 3") && out.content.contains("hi"), "{}", out.content);
@@ -658,7 +674,7 @@ mod tests {
         let root = tmp();
         let mut cp = Checkpoint::new();
         let disabled: Vec<String> = vec![];
-        let mut ctx = ToolCtx { root: &root, unrestricted: false, disabled_skills: &disabled, checkpoint: &mut cp };
+        let mut ctx = ToolCtx { root: &root, unrestricted: false, disabled_skills: &disabled, read_roots: &[], checkpoint: &mut cp };
         let input = json!({"command": "sleep 30 & echo $! > child.pid; wait", "timeout_secs": 60});
         let call = run("run_command", &input, &mut ctx);
         assert!(tokio::time::timeout(Duration::from_millis(1500), call).await.is_err());
@@ -673,7 +689,7 @@ mod tests {
         let root = tmp();
         let mut cp = Checkpoint::new();
         let disabled: Vec<String> = vec![];
-        let mut ctx = ToolCtx { root: &root, unrestricted: false, disabled_skills: &disabled, checkpoint: &mut cp };
+        let mut ctx = ToolCtx { root: &root, unrestricted: false, disabled_skills: &disabled, read_roots: &[], checkpoint: &mut cp };
         let out = rt.block_on(run("write_file", &json!({"__invalid": "{\"path\": \"a"}), &mut ctx));
         assert!(out.is_error);
     }

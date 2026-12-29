@@ -4,6 +4,8 @@
 //!
 //! Global skills: ~/.casylum/skills/<name>/SKILL.md
 //! Project skills: <project>/.casylum/skills/<name>/SKILL.md
+//! Also read: the same under .claude, .agents, .codex and .gemini, and the
+//! skills that installed plugins ship.
 
 use anyhow::{anyhow, Result};
 use serde::Serialize;
@@ -13,13 +15,30 @@ use std::path::{Path, PathBuf};
 pub struct Skill {
     pub name: String,
     pub description: String,
-    pub scope: String, // "global" | "project"
+    pub scope: String, // "global" | "project" | "plugin"
     pub dir: String,
     pub enabled: bool,
+    /// Where it comes from: "casylum", "claude", "agents", "codex", "gemini",
+    /// or the plugin that ships it.
+    pub source: String,
+    /// Only Casylum's own skills can be edited and deleted here.
+    pub editable: bool,
+    /// `disable-model-invocation: true` leaves it to the user's /command.
+    pub model_invocable: bool,
+    /// `user-invocable: false` leaves it to the model.
+    pub user_invocable: bool,
+}
+
+/// Skill folders Casylum reads, its own first. The others are where Claude
+/// Code, Codex, Gemini CLI and Antigravity keep theirs, so they just work.
+const HOMES: [&str; 5] = ["casylum", "claude", "agents", "codex", "gemini"];
+
+fn home() -> PathBuf {
+    dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
 pub fn global_dir() -> PathBuf {
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join(".casylum").join("skills")
+    home().join(".casylum").join("skills")
 }
 
 pub fn project_dir(root: &str) -> PathBuf {
@@ -28,70 +47,103 @@ pub fn project_dir(root: &str) -> PathBuf {
 
 /// Parse `---\nkey: value\n---\nbody`. Returns (name, description, body).
 pub fn parse(text: &str) -> (Option<String>, Option<String>, String) {
-    let t = text.trim_start_matches('\u{feff}');
-    let Some(rest) = t.strip_prefix("---") else { return (None, None, t.to_string()) };
-    let Some(end) = rest.find("\n---") else { return (None, None, t.to_string()) };
-    let front = &rest[..end];
-    let body = rest[end + 4..].trim_start_matches(['\r', '\n']).to_string();
-    let mut name = None;
-    let mut desc = None;
-    for line in front.lines() {
-        if let Some((k, v)) = line.split_once(':') {
-            let v = v.trim().trim_matches(['"', '\'']).to_string();
-            match k.trim() {
-                "name" => name = Some(v),
-                "description" => desc = Some(v),
-                _ => {}
-            }
-        }
-    }
-    (name, desc, body)
+    let (mut front, body) = crate::frontmatter::split(text);
+    (front.remove("name"), front.remove("description"), body)
 }
 
-fn scan(dir: &Path, scope: &str, disabled: &[String], out: &mut Vec<Skill>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for e in rd.flatten() {
-        let p = e.path();
-        let md = p.join("SKILL.md");
-        let Ok(text) = std::fs::read_to_string(&md) else { continue };
-        let folder = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-        let (name, desc, _) = parse(&text);
-        let name = name.unwrap_or(folder);
-        let enabled = !disabled.contains(&format!("{scope}:{name}"));
-        out.push(Skill {
-            name,
-            description: desc.unwrap_or_default(),
-            scope: scope.to_string(),
-            dir: p.to_string_lossy().to_string(),
-            enabled,
-        });
+/// Read the skill in `dir`, if there is one.
+pub fn read_skill(dir: &Path, scope: &str, source: &str) -> Option<Skill> {
+    let text = std::fs::read_to_string(dir.join("SKILL.md")).ok()?;
+    let (front, body) = crate::frontmatter::split(&text);
+    let folder = dir.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let name = front.get("name").filter(|n| !n.is_empty()).cloned().unwrap_or(folder);
+    let description = front.get("description").filter(|d| !d.is_empty()).cloned().unwrap_or_else(|| guess_description(&body));
+    Some(Skill {
+        name,
+        description,
+        scope: scope.to_string(),
+        dir: dir.to_string_lossy().to_string(),
+        enabled: true,
+        source: source.to_string(),
+        editable: scope != "plugin" && source == "casylum",
+        model_invocable: !crate::frontmatter::flag(&front, "disable-model-invocation").unwrap_or(false),
+        user_invocable: crate::frontmatter::flag(&front, "user-invocable").unwrap_or(true),
+    })
+}
+
+/// Every skill folder under `dir`: `<name>/SKILL.md`, or one level of
+/// grouping (`<group>/<name>/SKILL.md`).
+pub fn skill_dirs(dir: &Path, depth: usize) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
+    let mut out = vec![];
+    for p in rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+        if p.join("SKILL.md").is_file() {
+            out.push(p);
+        } else if depth > 1 {
+            out.extend(skill_dirs(&p, depth - 1));
+        }
     }
+    out.sort();
+    out
 }
 
 pub fn list(project_root: Option<&str>, disabled: &[String]) -> Vec<Skill> {
-    let mut out = vec![];
+    let mut found = vec![];
+    let mut roots = vec![];
     if let Some(r) = project_root.filter(|r| !r.is_empty()) {
-        scan(&project_dir(r), "project", disabled, &mut out);
+        roots.push(("project", PathBuf::from(r)));
     }
-    scan(&global_dir(), "global", disabled, &mut out);
+    // A chat whose folder is the home folder must not list everything twice.
+    if roots.first().is_none_or(|(_, r)| *r != home()) {
+        roots.push(("global", home()));
+    }
+    for (scope, base) in roots {
+        for source in HOMES {
+            for dir in skill_dirs(&base.join(format!(".{source}")).join("skills"), 2) {
+                found.extend(read_skill(&dir, scope, source));
+            }
+        }
+    }
+    found.extend(crate::plugins::Store::default().skills());
+    finish(found, disabled)
+}
+
+/// Drop duplicates (the first wins: project, then Casylum's own) and apply the
+/// user's switches.
+fn finish(found: Vec<Skill>, disabled: &[String]) -> Vec<Skill> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<Skill> = found.into_iter().filter(|s| seen.insert((s.scope.clone(), s.name.clone()))).collect();
+    for s in &mut out {
+        s.enabled = !disabled.contains(&format!("{}:{}", s.scope, s.name));
+    }
     out.sort_by(|a, b| a.scope.cmp(&b.scope).then(a.name.cmp(&b.name)));
     out
 }
 
 /// Full instructions for the agent, plus the other files it may read.
 pub fn load(project_root: &str, disabled: &[String], name: &str) -> Result<String> {
-    let skill = list(Some(project_root), disabled)
-        .into_iter()
+    let all = list(Some(project_root), disabled);
+    // Plugin skills are "plugin:skill"; accept the bare name when only one has it.
+    let bare: Vec<&Skill> = all.iter().filter(|s| s.enabled && s.name.rsplit(':').next() == Some(name)).collect();
+    let skill = all
+        .iter()
         .find(|s| s.enabled && s.name == name)
+        .or_else(|| if bare.len() == 1 { Some(bare[0]) } else { None })
         .ok_or_else(|| anyhow!("No enabled skill named '{name}'"))?;
+    render(skill)
+}
+
+pub fn render(skill: &Skill) -> Result<String> {
     let text = std::fs::read_to_string(Path::new(&skill.dir).join("SKILL.md"))?;
     let (_, _, body) = parse(&text);
+    let body = crate::plugins::Store::default().expand_content(skill, &body);
     let mut files = vec![];
     for e in ignore::WalkBuilder::new(&skill.dir).max_depth(Some(3)).build().flatten() {
         if e.file_type().is_some_and(|t| t.is_file()) && e.file_name() != "SKILL.md" {
             files.push(e.path().to_string_lossy().to_string());
         }
     }
+    files.sort();
     let mut out = format!("# Skill: {}\nLocation: {}\n\n{}", skill.name, skill.dir, body);
     if !files.is_empty() {
         out.push_str("\n\nSupporting files in this skill (read them with read_file using the absolute path if needed):\n");

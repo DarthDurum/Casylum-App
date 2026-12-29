@@ -77,6 +77,8 @@ interface Store {
   panelOpen: boolean;
   modal: Modal;
   settingsTab: SettingsTab;
+  /** A plugin fetched elsewhere (an update), for the catalog to confirm. */
+  pendingPlugin: import("./lib/api").PluginPreview | null;
   /** The project being edited in the project dialog; null creates one. */
   editingProject: string | null;
   projects: Project[];
@@ -229,6 +231,7 @@ export const useStore = create<Store>((set, get) => {
     modal: null,
     settingsTab: "providers",
     editingProject: null,
+    pendingPlugin: null,
     projects: [],
     mcpServers: [],
     focusFile: null,
