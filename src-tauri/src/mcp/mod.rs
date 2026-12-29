@@ -27,6 +27,29 @@ pub struct McpTool {
     pub read_only: bool,
 }
 
+/// A prompt a server offers; the user runs it as `/server:prompt`.
+#[derive(Debug, Clone, Serialize)]
+pub struct McpPrompt {
+    pub name: String,
+    pub description: String,
+    pub args: Vec<String>,
+}
+
+/// What a finished connection learned about its server.
+struct Connected {
+    client: Arc<Client>,
+    tools: Vec<McpTool>,
+    prompts: Vec<McpPrompt>,
+    resources: bool,
+    instructions: Option<String>,
+    info: Option<(String, String)>,
+}
+
+/// Tools for reading what servers publish as resources. They have no
+/// `mcp__` prefix because they belong to no single server.
+const LIST_RESOURCES: &str = "list_mcp_resources";
+const READ_RESOURCE: &str = "read_mcp_resource";
+
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
@@ -53,6 +76,11 @@ pub struct ServerStatus {
     pub needs_auth: bool,
     /// Casylum holds a sign-in token for this remote server.
     pub signed_in: bool,
+    /// The installed plugin that ships this server.
+    pub plugin: Option<String>,
+    pub prompts: Vec<McpPrompt>,
+    /// It publishes resources the agent can read.
+    pub resources: bool,
 }
 
 struct Server {
@@ -60,6 +88,9 @@ struct Server {
     status: Status,
     error: Option<String>,
     tools: Vec<McpTool>,
+    prompts: Vec<McpPrompt>,
+    resources: bool,
+    plugin: Option<String>,
     instructions: Option<String>,
     info: Option<(String, String)>,
     client: Option<Arc<Client>>,
@@ -107,7 +138,7 @@ fn has_auth_header(t: &Transport) -> bool {
 }
 
 pub fn is_mcp_tool(name: &str) -> bool {
-    name.starts_with("mcp__")
+    name.starts_with("mcp__") || name == LIST_RESOURCES || name == READ_RESOURCE
 }
 
 fn describe(t: &Transport) -> (String, String) {
@@ -147,6 +178,43 @@ fn parse_tools(list: Vec<Value>) -> Vec<McpTool> {
         .collect()
 }
 
+fn parse_prompts(r: &Value) -> Vec<McpPrompt> {
+    r["prompts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            Some(McpPrompt {
+                name: p["name"].as_str()?.to_string(),
+                description: p["description"].as_str().unwrap_or_default().chars().take(300).collect(),
+                args: p["arguments"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str().map(str::to_string)).collect(),
+            })
+        })
+        .collect()
+}
+
+/// The text of a `prompts/get` result.
+fn prompt_text(r: &Value) -> String {
+    let mut out = vec![];
+    for m in r["messages"].as_array().into_iter().flatten() {
+        let content = &m["content"];
+        let text = content["text"].as_str().or_else(|| content.pointer("/resource/text").and_then(Value::as_str));
+        if let Some(t) = text {
+            out.push(if m["role"] == "assistant" { format!("Assistant: {t}") } else { t.to_string() });
+        }
+    }
+    out.join("\n\n")
+}
+
+fn cap_output(mut text: String) -> String {
+    if text.len() > 30_000 {
+        let cut = text.char_indices().nth(30_000).map(|(i, _)| i).unwrap_or(text.len());
+        text.truncate(cut);
+        text.push_str("\n… (output truncated)");
+    }
+    text
+}
+
 impl Manager {
     pub fn new(http: reqwest::Client) -> Arc<Self> {
         Arc::new_cyclic(|me| Self { servers: Mutex::new(BTreeMap::new()), http, app: Mutex::new(None), next_gen: Mutex::new(0), me: Mutex::new(me.clone()) })
@@ -167,13 +235,24 @@ impl Manager {
     pub fn sync(self: &Arc<Self>) -> Option<String> {
         config::migrate_plugins();
         let parsed = config::parse_all(&config::read_text());
-        let (wanted, err) = match parsed {
+        let (mut wanted, err) = match parsed {
             Ok(w) => (w, None),
-            Err(e) => (BTreeMap::new(), Some(e.to_string())),
-        };
-        if err.is_some() {
             // Keep what's running rather than tearing everything down over a typo.
-            return err;
+            Err(e) => (self.servers.lock().iter().filter(|(_, s)| s.plugin.is_none()).map(|(n, s)| (n.clone(), s.config.clone())).collect(), Some(e.to_string())),
+        };
+        // Servers that installed plugins bring. One the user configured wins.
+        let mut from_plugin = BTreeMap::new();
+        for p in crate::plugins::Store::default().servers() {
+            if wanted.contains_key(&p.name) {
+                continue;
+            }
+            match config::parse_server(&p.name, &p.config) {
+                Ok(cfg) => {
+                    wanted.insert(p.name.clone(), cfg);
+                    from_plugin.insert(p.name, p.plugin);
+                }
+                Err(e) => eprintln!("plugin {}: {e}", p.plugin),
+            }
         }
         let mut to_start = vec![];
         {
@@ -199,6 +278,9 @@ impl Manager {
                         status: if disabled { Status::Disabled } else { Status::Connecting },
                         error: None,
                         tools: vec![],
+                        prompts: vec![],
+                        resources: false,
+                        plugin: from_plugin.get(&name).cloned(),
                         instructions: None,
                         info: None,
                         client: None,
@@ -216,7 +298,7 @@ impl Manager {
             self.start(&name);
         }
         self.changed();
-        None
+        err
     }
 
     /// (Re)connect one server in the background.
@@ -252,11 +334,13 @@ impl Manager {
                 return;
             }
             match res {
-                Ok((client, tools, instructions, info)) => {
-                    s.client = Some(client);
-                    s.tools = tools;
-                    s.instructions = instructions;
-                    s.info = info;
+                Ok(c) => {
+                    s.client = Some(c.client);
+                    s.tools = c.tools;
+                    s.prompts = c.prompts;
+                    s.resources = c.resources;
+                    s.instructions = c.instructions;
+                    s.info = c.info;
                     s.status = Status::Connected;
                     s.error = None;
                     s.needs_auth = false;
@@ -264,6 +348,8 @@ impl Manager {
                 Err(e) => {
                     s.client = None;
                     s.tools.clear();
+                    s.prompts.clear();
+                    s.resources = false;
                     s.status = Status::Error;
                     let mut msg = crate::net::describe(&e);
                     // The last stderr lines usually say what went wrong.
@@ -290,7 +376,7 @@ impl Manager {
         cfg: &ServerConfig,
         logs: Logs,
         gen: u64,
-    ) -> anyhow::Result<(Arc<Client>, Vec<McpTool>, Option<String>, Option<(String, String)>)> {
+    ) -> anyhow::Result<Connected> {
         let weak = Arc::downgrade(self);
         let server = name.to_string();
         let make_cb = move || -> Box<dyn Fn() + Send + Sync> {
@@ -425,12 +511,20 @@ impl Manager {
         &self,
         client: Arc<Client>,
         init: Value,
-    ) -> anyhow::Result<(Arc<Client>, Vec<McpTool>, Option<String>, Option<(String, String)>)> {
+    ) -> anyhow::Result<Connected> {
         let has_tools = init.pointer("/capabilities/tools").is_some();
         let tools = if has_tools { parse_tools(client.list_tools().await?) } else { client.list_tools().await.map(parse_tools).unwrap_or_default() };
         let instructions = init.get("instructions").and_then(|i| i.as_str()).filter(|i| !i.trim().is_empty()).map(|i| i.chars().take(4000).collect());
         let info = init.get("serverInfo").map(|i| (i["name"].as_str().unwrap_or("").to_string(), i["version"].as_str().unwrap_or("").to_string()));
-        Ok((client, tools, instructions, info))
+        let capabilities = &init["capabilities"];
+        let prompts = if capabilities.get("prompts").is_some() {
+            // A failing prompt list shouldn't cost the server its tools.
+            client.request("prompts/list", json!({}), Duration::from_secs(30)).await.map(|r| parse_prompts(&r)).unwrap_or_default()
+        } else {
+            vec![]
+        };
+        let resources = capabilities.get("resources").is_some();
+        Ok(Connected { client, tools, prompts, resources, instructions, info })
     }
 
     async fn refresh_tools(self: &Arc<Self>, name: &str, gen: u64) {
@@ -469,6 +563,9 @@ impl Manager {
                     server_version: s.info.as_ref().map(|i| i.1.clone()).filter(|n| !n.is_empty()),
                     auto_approve_all: s.config.auto_approve == config::AutoApprove::All,
                     needs_auth: s.needs_auth,
+                    plugin: s.plugin.clone(),
+                    prompts: s.prompts.clone(),
+                    resources: s.resources,
                     signed_in: remote_url(&s.config.transport).is_some_and(oauth::has_token),
                 }
             })
@@ -495,7 +592,83 @@ impl Manager {
                 });
             }
         }
+        if servers.values().any(|s| s.status == Status::Connected && s.resources) {
+            out.push(ToolSpec {
+                name: LIST_RESOURCES.into(),
+                description: "List the resources (files, records, documents) that connected MCP servers publish.".into(),
+                schema: json!({"type": "object", "properties": {"server": {"type": "string", "description": "Only this server"}}}),
+            });
+            out.push(ToolSpec {
+                name: READ_RESOURCE.into(),
+                description: "Read one MCP resource by its URI.".into(),
+                schema: json!({"type": "object", "properties": {"server": {"type": "string"}, "uri": {"type": "string"}}, "required": ["server", "uri"]}),
+            });
+        }
         out
+    }
+
+    /// The server a plugin ships, as (plugin, the server's name in it).
+    pub fn plugin_of(&self, name: &str) -> Option<(String, String)> {
+        let plugin = self.servers.lock().get(name)?.plugin.clone()?;
+        let key = name.strip_prefix(&format!("{plugin}:")).unwrap_or(name).to_string();
+        Some((plugin, key))
+    }
+
+    /// Prompts of connected servers, by server.
+    pub fn prompts(&self) -> Vec<(String, McpPrompt)> {
+        self.servers.lock().iter().filter(|(_, s)| s.status == Status::Connected).flat_map(|(n, s)| s.prompts.iter().map(move |p| (n.clone(), p.clone()))).collect()
+    }
+
+    fn client_of(&self, server: &str) -> anyhow::Result<Arc<Client>> {
+        self.servers
+            .lock()
+            .get(server)
+            .filter(|s| s.status == Status::Connected)
+            .and_then(|s| s.client.clone())
+            .ok_or_else(|| anyhow::anyhow!("The MCP server {server} isn't connected."))
+    }
+
+    pub async fn get_prompt(&self, server: &str, prompt: &str, args: &[(String, String)]) -> anyhow::Result<String> {
+        let args: serde_json::Map<String, Value> = args.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        let r = self.client_of(server)?.request("prompts/get", json!({"name": prompt, "arguments": args}), Duration::from_secs(60)).await?;
+        let text = prompt_text(&r);
+        if text.is_empty() {
+            return Err(anyhow::anyhow!("The server returned an empty prompt."));
+        }
+        Ok(cap_output(text))
+    }
+
+    async fn resources(&self, name: &str, input: &Value) -> anyhow::Result<String> {
+        if name == READ_RESOURCE {
+            let server = input["server"].as_str().unwrap_or_default();
+            let uri = input["uri"].as_str().unwrap_or_default();
+            let r = self.client_of(server)?.request("resources/read", json!({"uri": uri}), Duration::from_secs(120)).await?;
+            let parts: Vec<String> = r["contents"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| match c["text"].as_str() {
+                    Some(t) => t.to_string(),
+                    None => format!("[binary content, {}]", c["mimeType"].as_str().unwrap_or("unknown type")),
+                })
+                .collect();
+            return Ok(cap_output(parts.join("\n\n")));
+        }
+        let only = input["server"].as_str().filter(|s| !s.is_empty());
+        let servers: Vec<String> = self.servers.lock().iter().filter(|(n, s)| s.status == Status::Connected && s.resources && only.is_none_or(|o| o == n.as_str())).map(|(n, _)| n.clone()).collect();
+        let mut out = String::new();
+        for server in servers {
+            let client = self.client_of(&server)?;
+            match client.request("resources/list", json!({}), Duration::from_secs(60)).await {
+                Ok(r) => {
+                    for res in r["resources"].as_array().into_iter().flatten() {
+                        out.push_str(&format!("{server}\t{}\t{}\n", res["uri"].as_str().unwrap_or_default(), res["name"].as_str().unwrap_or_default()));
+                    }
+                }
+                Err(e) => out.push_str(&format!("{server}\t(couldn't list: {e})\n")),
+            }
+        }
+        Ok(if out.is_empty() { "No resources.".into() } else { cap_output(out) })
     }
 
     /// Lines for the system prompt: connected servers and their instructions.
@@ -531,10 +704,19 @@ impl Manager {
     /// Whether a tool may run without asking: the server marks it read-only,
     /// or the user auto-approved it.
     pub fn is_safe(&self, full: &str) -> bool {
+        if full == LIST_RESOURCES || full == READ_RESOURCE {
+            return true;
+        }
         self.find(full).is_some_and(|(_, tool, _, cfg, ro)| ro || cfg.auto_approve.allows(&tool))
     }
 
     pub async fn call(&self, full: &str, input: &Value) -> crate::tools::ToolOutput {
+        if full == LIST_RESOURCES || full == READ_RESOURCE {
+            return match self.resources(full, input).await {
+                Ok(t) => crate::tools::ToolOutput::ok(t),
+                Err(e) => crate::tools::ToolOutput::err(e.to_string()),
+            };
+        }
         let Some((server, tool, client, cfg, _)) = self.find(full) else {
             return crate::tools::ToolOutput::err(format!("The MCP tool {full} isn't available. Its server may have disconnected."));
         };
@@ -664,7 +846,7 @@ for line in sys.stdin:
         // Streamable HTTP, with a session id and SSE-framed replies.
         let cfg = config::parse_server("h", &json!({"type": "http", "url": format!("{base}/mcp")})).unwrap();
         let logs: Logs = Arc::new(Mutex::new(VecDeque::new()));
-        let (c, tools, _, info) = m.connect("h", &cfg, logs.clone(), 1).await.unwrap();
+        let Connected { client: c, tools, info, .. } = m.connect("h", &cfg, logs.clone(), 1).await.unwrap();
         assert_eq!(info.unwrap().0, "fake-http");
         assert_eq!(tools[0].name, "echo");
         let r = c.call_tool("echo", json!({"message": "over http"}), Duration::from_secs(10)).await.unwrap();
@@ -672,7 +854,7 @@ for line in sys.stdin:
         assert!(logs.lock().iter().any(|l| l.contains("working")));
         // An SSE-only server reached with a plain url falls back to SSE.
         let cfg = config::parse_server("s", &json!({"url": format!("{base}/sse")})).unwrap();
-        let (c, tools, _, _) = m.connect("s", &cfg, logs.clone(), 2).await.unwrap();
+        let Connected { client: c, tools, .. } = m.connect("s", &cfg, logs.clone(), 2).await.unwrap();
         assert_eq!(tools.len(), 1);
         let r = c.call_tool("echo", json!({"message": "over sse"}), Duration::from_secs(10)).await.unwrap();
         assert_eq!(client::result_text(&r), "echo: over sse");

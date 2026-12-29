@@ -170,6 +170,10 @@ export interface McpServer {
   needs_auth?: boolean;
   /** Casylum holds a sign-in token for it. */
   signed_in?: boolean;
+  /** The installed plugin that ships this server. */
+  plugin?: string | null;
+  prompts?: Array<{ name: string; description: string; args: string[] }>;
+  resources?: boolean;
 }
 
 export interface RunInfo {
@@ -189,9 +193,79 @@ export interface Session extends SessionSummary {
 export interface Skill {
   name: string;
   description: string;
-  scope: "global" | "project";
+  scope: "global" | "project" | "plugin";
   dir: string;
   enabled: boolean;
+  /** "casylum", "claude", "agents", "codex", "gemini" or a plugin's name. */
+  source: string;
+  editable: boolean;
+}
+
+export interface PluginContents {
+  skills: Array<{ name: string; description: string }>;
+  commands: Array<{ name: string; description: string }>;
+  agents: Array<{ name: string; description: string }>;
+  servers: Array<{ name: string; target: string }>;
+  hooks: Array<{ event: string; matcher: string; command: string }>;
+  context: string[];
+  unsupported: string[];
+}
+
+export interface PluginField {
+  key: string;
+  title: string;
+  description: string;
+  sensitive: boolean;
+  required: boolean;
+  default: string;
+}
+
+export interface PluginInfo {
+  name: string;
+  display_name: string;
+  version: string;
+  description: string;
+  format: string;
+  source: string;
+  marketplace: string | null;
+  enabled: boolean;
+  config: Record<string, string>;
+  dir: string;
+  contents: PluginContents;
+  fields: PluginField[];
+}
+
+/** A fetched plugin, waiting for the user to say yes. */
+export interface PluginPreview {
+  staging_id: string;
+  name: string;
+  display_name: string;
+  version: string;
+  description: string;
+  format: string;
+  source: string;
+  contents: PluginContents;
+  fields: PluginField[];
+  config: Record<string, string>;
+  /** The installed version this would replace. */
+  replaces: string | null;
+}
+
+export interface Marketplace {
+  name: string;
+  description: string;
+  source: string;
+  entries: Array<{ name: string; description: string; category: string; installed: boolean }>;
+}
+
+export type Inspection = { kind: "plugin"; preview: PluginPreview } | { kind: "marketplace"; catalog: Marketplace };
+
+export interface SlashCommand {
+  name: string;
+  description: string;
+  hint: string;
+  kind: "command" | "skill" | "prompt";
+  source: string;
 }
 
 export interface FsEntry {
@@ -277,7 +351,20 @@ export const api = {
   mcpPutServer: (name: string, server: Record<string, unknown>, previous?: string) => invoke<void>("mcp_put_server", { name, server, previous: previous ?? null }),
   mcpRemoveServer: (name: string) => invoke<void>("mcp_remove_server", { name }),
   mcpSetEnabled: (name: string, enabled: boolean) => invoke<void>("mcp_set_enabled", { name, enabled }),
-  mcpImportApps: () => invoke<{ added: string[]; skipped: string[]; sources: string[] }>("mcp_import_apps"),
+  mcpImportApps: (project?: string) => invoke<{ added: string[]; skipped: string[]; sources: string[] }>("mcp_import_apps", { project }),
+  pluginList: () => invoke<PluginInfo[]>("plugin_list"),
+  pluginInspect: (source: string) => invoke<Inspection>("plugin_inspect", { source }),
+  pluginInspectEntry: (marketplace: string, plugin: string) => invoke<PluginPreview>("plugin_inspect_entry", { marketplace, plugin }),
+  pluginInspectUpdate: (name: string) => invoke<Inspection>("plugin_inspect_update", { name }),
+  pluginInstall: (stagingId: string, config: Record<string, string>) => invoke<string>("plugin_install", { stagingId, config }),
+  pluginDiscard: (stagingId: string) => invoke<void>("plugin_discard", { stagingId }),
+  pluginRemove: (name: string) => invoke<void>("plugin_remove", { name }),
+  pluginSetEnabled: (name: string, enabled: boolean) => invoke<void>("plugin_set_enabled", { name, enabled }),
+  pluginSetConfig: (name: string, config: Record<string, string>) => invoke<void>("plugin_set_config", { name, config }),
+  marketplaceList: () => invoke<Marketplace[]>("marketplace_list"),
+  marketplaceRefresh: (name: string) => invoke<Marketplace>("marketplace_refresh", { name }),
+  marketplaceRemove: (name: string) => invoke<void>("marketplace_remove", { name }),
+  commandsList: (project?: string) => invoke<SlashCommand[]>("commands_list", { project }),
   mcpRestart: (name: string) => invoke<void>("mcp_restart", { name }),
   mcpSignIn: (name: string) => invoke<void>("mcp_sign_in", { name }),
   mcpSignOut: (name: string) => invoke<void>("mcp_sign_out", { name }),

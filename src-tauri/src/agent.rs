@@ -2,10 +2,15 @@
 //! when the permission mode says so), feed results back, and repeat until the
 //! model is done. Conversations persist to disk as JSON.
 
+use crate::commands::Body as CommandBody;
+use crate::hooks::Hook;
 use crate::mcp::Manager;
+use crate::plugins::Loaded;
 use crate::providers::{self, TurnRequest};
+use crate::skills::Skill;
+use crate::subagents::Agent;
 use crate::settings::{self, PermissionMode};
-use crate::tools::{self, Checkpoint, Original, Risk, ToolCtx};
+use crate::tools::{self, Checkpoint, Original, Risk, ToolCtx, ToolOutput};
 use crate::types::*;
 use anyhow::{anyhow, Result};
 use parking_lot::Mutex;
@@ -173,6 +178,8 @@ pub enum Decision {
 pub struct AgentState {
     pub running: Mutex<HashMap<String, CancellationToken>>,
     pub approvals: Mutex<HashMap<String, oneshot::Sender<Decision>>>,
+    /// What plugins' SessionStart hooks told each chat, kept while the app runs.
+    pub session_context: Mutex<HashMap<String, String>>,
 }
 
 #[derive(Serialize, Clone)]
@@ -228,7 +235,7 @@ pub fn new_session(project: &str, provider: &str, model: &str, project_id: Optio
     }
 }
 
-fn system_prompt(root: &Path, disabled: &[String]) -> String {
+fn system_prompt(root: &Path) -> String {
     let os = std::env::consts::OS;
     let date = chrono::Utc::now().format("%Y-%m-%d");
     let mut s = format!(
@@ -250,15 +257,306 @@ fn system_prompt(root: &Path, disabled: &[String]) -> String {
             break;
         }
     }
-    let skills: Vec<_> = crate::skills::list(Some(&root.to_string_lossy()), disabled).into_iter().filter(|s| s.enabled).collect();
+    s
+}
+
+/// Skills, agents and standing instructions from the user's folders and
+/// installed plugins.
+fn extensions_prompt(skills: &[Skill], agents: &[Agent], plugins: &[Loaded]) -> String {
+    let short = |s: &str| s.replace('\n', " ").chars().take(600).collect::<String>();
+    let mut s = String::new();
     if !skills.is_empty() {
         s.push_str("\nAvailable skills. When a task matches one, call use_skill with its name before starting:\n");
         for sk in skills {
-            s.push_str(&format!("- {}: {}\n", sk.name, sk.description));
+            s.push_str(&format!("- {}: {}\n", sk.name, short(&sk.description)));
+        }
+    }
+    if !agents.is_empty() {
+        s.push_str("\nAvailable agents. Hand a self-contained task to one with run_agent when it fits; it sees only the task you write:\n");
+        for a in agents {
+            s.push_str(&format!("- {}: {}\n", a.name, short(&a.description)));
+        }
+    }
+    for p in plugins {
+        for (file, text) in &p.parts.context {
+            s.push_str(&format!("\n<plugin_instructions plugin=\"{}\" file=\"{file}\">\n{text}\n</plugin_instructions>\n", p.record.name));
         }
     }
     s
 }
+
+fn run_agent_spec() -> ToolSpec {
+    ToolSpec {
+        name: "run_agent".into(),
+        description: "Give a task to one of the available agents and get its report back. Write the task so it stands on its own.".into(),
+        schema: json!({"type": "object", "properties": {
+            "agent": {"type": "string", "description": "The agent's name"},
+            "task": {"type": "string", "description": "What to do, with the context it needs"}
+        }, "required": ["agent", "task"]}),
+    }
+}
+
+/// The instructions behind `/name args`, when the message is a command.
+async fn expand_command(text: &str, project: &str, mcp: &Arc<Manager>) -> Result<Option<Block>> {
+    let Some((name, rest)) = crate::commands::invocation(text) else { return Ok(None) };
+    mcp.wait_ready(std::time::Duration::from_secs(15)).await;
+    let block = |name: &str, body: String| Block::File {
+        name: format!("/{name}"),
+        text: format!("The user ran the /{name} command. Follow these instructions.\n\n{body}"),
+    };
+    let prompts = mcp.prompts();
+    if let Some((server, prompt)) = prompts.iter().find(|(s, p)| format!("{s}:{}", p.name) == name) {
+        let mut parts = crate::commands::split_args(rest);
+        // The last argument takes everything left over.
+        if !prompt.args.is_empty() && parts.len() > prompt.args.len() {
+            let tail = parts.split_off(prompt.args.len() - 1).join(" ");
+            parts.push(tail);
+        }
+        let args: Vec<(String, String)> = prompt.args.iter().cloned().zip(parts).collect();
+        return Ok(Some(block(name, mcp.get_prompt(server, &prompt.name, &args).await?)));
+    }
+    let commands = crate::commands::list(Some(project), &settings::load().disabled_skills);
+    let Some(cmd) = crate::commands::find(&commands, name) else { return Ok(None) };
+    let body = match &cmd.body {
+        CommandBody::Text(t) => crate::commands::render(t, rest),
+        CommandBody::Skill(skill) => crate::commands::render(&crate::skills::render(skill)?, rest),
+        _ => return Ok(None),
+    };
+    Ok(Some(block(&cmd.name, body)))
+}
+
+/// What one tool call needs: where it runs, what may run without asking and
+/// the hooks around it. Shared by the chat's loop and by agents it starts.
+struct Exec<'a> {
+    app: &'a AppHandle,
+    state: &'a Arc<AgentState>,
+    mcp: &'a Arc<Manager>,
+    sid: &'a str,
+    root: Option<&'a Path>,
+    whole_pc: bool,
+    cancel: &'a CancellationToken,
+    checkpoint: &'a mut Checkpoint,
+    always: &'a mut HashSet<String>,
+    hooks: &'a [Hook],
+}
+
+impl Exec<'_> {
+    fn notices(&self, errors: Vec<String>) {
+        for message in errors {
+            emit(self.app, AgentEvent::Notice { session_id: self.sid.to_string(), message });
+        }
+    }
+
+    async fn hook(&self, event: &str, tool: Option<&str>, payload: Value) -> crate::hooks::Outcome {
+        if self.hooks.is_empty() {
+            return Default::default();
+        }
+        let mut out = tokio::select! {
+            o = crate::hooks::run(self.hooks, event, tool, payload, self.root, self.sid) => o,
+            _ = self.cancel.cancelled() => Default::default(),
+        };
+        self.notices(std::mem::take(&mut out.errors));
+        out
+    }
+
+    /// Run one call: hooks, the user's permission, the tool. `card` is the id
+    /// of the step the chat shows it under.
+    async fn call(&mut self, card: &str, name: &str, input: &Value) -> ToolOutput {
+        let pre = self.hook("PreToolUse", Some(name), json!({"tool_input": input})).await;
+        if let Some(why) = pre.block {
+            return ToolOutput::err(format!("A plugin hook blocked this: {why}"));
+        }
+        let mode = settings::load().permission_mode;
+        let is_mcp = crate::mcp::is_mcp_tool(name);
+        let risk = if is_mcp {
+            if self.mcp.is_safe(name) { Risk::Read } else { Risk::Command }
+        } else {
+            tools::risk(name)
+        };
+        // "Always allow" covers every edit, every command, or one MCP tool.
+        let class = match (is_mcp, risk) {
+            (true, _) => name.to_string(),
+            (false, Risk::Edit) => "edits".to_string(),
+            (false, _) => "commands".to_string(),
+        };
+        let needs_ok = match (risk, mode) {
+            (Risk::Read, _) => false,
+            (_, PermissionMode::FullAuto) => false,
+            (Risk::Edit, PermissionMode::AutoEdit) => false,
+            _ => !self.always.contains(&class),
+        };
+        if needs_ok {
+            let request_id = uuid::Uuid::new_v4().to_string();
+            let (tx, rx) = oneshot::channel();
+            self.state.approvals.lock().insert(request_id.clone(), tx);
+            emit(self.app, AgentEvent::Approval { session_id: self.sid.to_string(), request_id: request_id.clone(), tool_use_id: card.to_string(), name: name.to_string(), input: input.clone() });
+            let decision = tokio::select! {
+                d = rx => d.unwrap_or(Decision::Deny),
+                _ = self.cancel.cancelled() => Decision::Deny,
+            };
+            self.state.approvals.lock().remove(&request_id);
+            match decision {
+                Decision::Deny => {
+                    return ToolOutput::err(if self.cancel.is_cancelled() { "Stopped by the user." } else { "The user declined this action. Ask them how to proceed or try a different approach." });
+                }
+                Decision::AllowAlways => {
+                    self.always.insert(class);
+                }
+                Decision::Allow => {}
+            }
+        }
+        if is_mcp && input.get("__invalid").is_some() {
+            return ToolOutput::err("The tool input was not valid JSON (it may have been cut off). Please retry.");
+        }
+        let running = AgentEvent::ToolRunning { session_id: self.sid.to_string(), tool_use_id: card.to_string() };
+        // Stop must end a long command too, not wait for it to finish.
+        let mut out = if is_mcp {
+            emit(self.app, running);
+            tokio::select! {
+                o = self.mcp.call(name, input) => o,
+                _ = self.cancel.cancelled() => ToolOutput::err("Stopped by the user."),
+            }
+        } else {
+            // Skills can be read from any chat; the rest needs a folder.
+            let none = PathBuf::new();
+            let Some(root) = self.root.or((name == "use_skill").then_some(none.as_path())) else {
+                return ToolOutput::err(NO_FOLDER);
+            };
+            emit(self.app, running);
+            let disabled = settings::load().disabled_skills;
+            let read_roots = crate::plugins::Store::default()
+                .read_roots()
+                .into_iter()
+                .chain(crate::skills::list(Some(&root.to_string_lossy()), &disabled).into_iter().filter(|s| s.enabled).map(|s| PathBuf::from(s.dir)))
+                .collect::<Vec<_>>();
+            let mut ctx = ToolCtx { root, unrestricted: self.whole_pc, disabled_skills: &disabled, read_roots: &read_roots, checkpoint: self.checkpoint };
+            tokio::select! {
+                o = tools::run(name, input, &mut ctx) => o,
+                _ = self.cancel.cancelled() => ToolOutput::err("Stopped by the user."),
+            }
+        };
+        let post = self.hook("PostToolUse", Some(name), json!({"tool_input": input, "tool_response": out.content})).await;
+        for extra in pre.context.iter().chain(&post.context).chain(post.block.iter()) {
+            out.content.push_str(&format!("\n\n<hook_feedback>\n{extra}\n</hook_feedback>"));
+        }
+        out
+    }
+}
+
+/// An agent's own short conversation: it gets the task, works with its tools
+/// and hands back its last reply.
+async fn run_subagent(exec: &mut Exec<'_>, http: &reqwest::Client, args: &SendArgs, card: &str, input: &Value, usage: &mut Vec<Usage>) -> ToolOutput {
+    let wanted = input["agent"].as_str().unwrap_or_default();
+    let task = input["task"].as_str().unwrap_or_default();
+    let project = exec.root.map(|r| r.to_string_lossy().to_string());
+    let agents = crate::subagents::list(project.as_deref());
+    let Some(agent) = agents.iter().find(|a| a.name == wanted).or_else(|| agents.iter().find(|a| a.name.rsplit(':').next() == Some(wanted))) else {
+        return ToolOutput::err(format!("No agent named '{wanted}'."));
+    };
+    if task.trim().is_empty() {
+        return ToolOutput::err("Give the agent a task.");
+    }
+    let settings = settings::load();
+    let skills: Vec<Skill> = crate::skills::list(project.as_deref(), &settings.disabled_skills).into_iter().filter(|s| s.enabled && s.model_invocable).collect();
+    let mut system = match exec.root {
+        Some(root) => system_prompt(root),
+        None => chat_prompt(),
+    };
+    system.push_str(&extensions_prompt(&skills, &[], &[]));
+    system.push_str(&format!(
+        "\nYou are working as the \"{}\" agent on one task for the main assistant. It only sees your final reply, so put your findings and what you changed there.\n\n{}",
+        agent.name, agent.prompt
+    ));
+    let mut specs = if exec.root.is_some() { tools::specs() } else { tools::specs().into_iter().filter(|t| t.name == "use_skill").collect() };
+    specs.extend(exec.mcp.specs());
+    specs.retain(|t| agent.allows(&t.name));
+
+    let sub_sid = format!("{}:{card}", exec.sid);
+    let provider_id = args.provider.clone();
+    let keys = tokio::task::spawn_blocking(move || crate::keys::list(&provider_id)).await.unwrap_or_default();
+    let mut messages = vec![Message::user_text(task)];
+    let mut steps: Vec<String> = vec![];
+    let mut report = String::new();
+    let mut failed = None;
+    for round in 0.. {
+        if exec.cancel.is_cancelled() {
+            failed = Some("Stopped by the user.".to_string());
+            break;
+        }
+        if round == MAX_AGENT_STEPS {
+            report.push_str("\n\n(The agent reached its step limit before finishing.)");
+            break;
+        }
+        let req = TurnRequest {
+            provider: &args.provider,
+            model: &args.model,
+            system: &system,
+            messages: &messages,
+            tools: &specs,
+            api_key: None,
+            base_url: crate::providers::base_url(&args.provider, &settings),
+            thinking: &settings.thinking,
+            session_id: &sub_sid,
+            saving: crate::providers::Saving::from_settings(&settings),
+        };
+        let mut ignore = |_: StreamDelta| {};
+        let mut switched = |_: crate::providers::failover::Switch| {};
+        let turn = tokio::select! {
+            r = providers::failover::stream_turn_with_keys(http, req, &keys, &mut ignore, &mut switched) => r,
+            _ = exec.cancel.cancelled() => Err(anyhow!("Stopped by the user.")),
+        };
+        let mut turn = match turn {
+            Ok(t) => t,
+            Err(e) => {
+                failed = Some(format!("The agent stopped: {}", crate::net::describe(&e)));
+                break;
+            }
+        };
+        match crate::pricing::cost(&args.provider, &args.model, &turn.usage) {
+            Some((usd, peak)) => {
+                turn.usage.cost_usd = usd;
+                turn.usage.peak_turns = u32::from(peak);
+            }
+            None => turn.usage.unpriced = true,
+        }
+        usage.push(turn.usage.clone());
+        let text: Vec<&str> = turn.content.iter().filter_map(|b| if let Block::Text { text } = b { Some(text.as_str()) } else { None }).collect();
+        if !text.is_empty() {
+            report = text.join("\n");
+        }
+        let uses: Vec<(String, String, Value)> = turn.content.iter().filter_map(|b| match b {
+            Block::ToolUse { id, name, input, .. } => Some((id.clone(), name.clone(), input.clone())),
+            _ => None,
+        }).collect();
+        if uses.is_empty() {
+            break;
+        }
+        messages.push(Message { role: Role::Assistant, content: turn.content.clone() });
+        let mut results = vec![];
+        for (id, name, input) in uses {
+            let out = if turn.stop == StopReason::MaxTokens {
+                ToolOutput::err("Output limit reached before this call finished; retry with a smaller step.")
+            } else if !specs.iter().any(|t| t.name == name) {
+                ToolOutput::err(format!("This agent can't use {name}."))
+            } else {
+                let what = ["path", "command", "pattern", "name", "query", "uri"].iter().find_map(|k| input[*k].as_str()).unwrap_or_default();
+                steps.push(format!("{name} {}", what.chars().take(120).collect::<String>()).trim().to_string());
+                exec.call(card, &name, &input).await
+            };
+            results.push(Block::ToolResult { tool_use_id: id, content: out.content, is_error: out.is_error, meta: None });
+        }
+        messages.push(Message { role: Role::User, content: results });
+    }
+    crate::providers::anthropic::forget(&sub_sid);
+    let meta = Some(json!({"kind": "agent", "agent": agent.name, "steps": steps}));
+    match failed {
+        Some(why) => ToolOutput { content: format!("{why}\n{report}").trim().to_string(), is_error: true, meta },
+        None => ToolOutput { content: if report.trim().is_empty() { "The agent finished without a report.".into() } else { report }, is_error: false, meta },
+    }
+}
+
+/// Model turns an agent may take on one task.
+const MAX_AGENT_STEPS: usize = 40;
 
 const BAD_CALL: &str = "Your last tool call could not be read. Call the tool again using the tool-calling format, with arguments as a single valid JSON object that matches the tool's schema.";
 
@@ -528,9 +826,33 @@ async fn drive(
     if !args.text.trim().is_empty() {
         content.push(Block::Text { text: args.text.clone() });
     }
-    content.extend(args.attachments.iter().filter(|b| b.is_attachment()).cloned());
+    // A command's instructions are named "/name", which no real file can be.
+    // Retrying a message brings the old ones back; they are read afresh.
+    content.extend(args.attachments.iter().filter(|b| b.is_attachment() && !matches!(b, Block::File { name, .. } if name.starts_with('/'))).cloned());
     if content.is_empty() {
         return Err(anyhow!("Nothing to send."));
+    }
+    content.extend(expand_command(&args.text, &session.project, mcp).await?);
+
+    let hooks = crate::hooks::load();
+    let mut checkpoint: Checkpoint = HashMap::new();
+    let mut always: HashSet<String> = HashSet::new();
+    let mut session_context = state.session_context.lock().get(sid).cloned();
+    if !hooks.is_empty() {
+        let exec = Exec { app, state, mcp, sid, root: root.as_deref(), whole_pc, cancel, checkpoint: &mut checkpoint, always: &mut always, hooks: &hooks };
+        if session_context.is_none() {
+            let source = if session.messages.is_empty() { "startup" } else { "resume" };
+            let started = exec.hook("SessionStart", None, json!({"source": source})).await.context.join("\n\n");
+            state.session_context.lock().insert(sid.clone(), started.clone());
+            session_context = Some(started);
+        }
+        let submitted = exec.hook("UserPromptSubmit", None, json!({"prompt": args.text})).await;
+        if let Some(why) = submitted.block {
+            return Err(anyhow!("A plugin hook blocked this message: {why}"));
+        }
+        if !submitted.context.is_empty() {
+            content.push(Block::File { name: "hook context".into(), text: submitted.context.join("\n\n") });
+        }
     }
     // Kept as its own message so it can be edited or deleted on its own;
     // `wire_messages` joins it with a trailing user message for the provider.
@@ -549,8 +871,6 @@ async fn drive(
         let http = http.clone();
         tauri::async_runtime::spawn(async move { crate::pricing::ensure(&http).await });
     }
-    let mut checkpoint: Checkpoint = HashMap::new();
-    let mut always: HashSet<String> = HashSet::new();
 
     let finish = |session: &mut Session, checkpoint: &Checkpoint| -> Result<usize> {
         if !checkpoint.is_empty() {
@@ -573,6 +893,7 @@ async fn drive(
     let mut nudge: Option<&str> = None;
     let mut retries = 0;
     let mut steps = 0;
+    let mut stop_hook_used = false;
     loop {
         if steps == MAX_STEPS {
             emit(app, AgentEvent::Notice { session_id: sid.clone(), message: format!("Stopped after {MAX_STEPS} steps. Send a message to let it continue.") });
@@ -586,16 +907,29 @@ async fn drive(
         let base_url = crate::providers::base_url(&args.provider, &settings);
         let mut system = match &root {
             Some(home) if whole_pc => pc_prompt(home),
-            Some(root) => system_prompt(root, &settings.disabled_skills),
+            Some(root) => system_prompt(root),
             None => chat_prompt(),
         };
         if let Some(g) = &group {
             system.push_str(&crate::projects::prompt_section(g));
         }
+        let project = root.as_ref().map(|r| r.to_string_lossy().to_string());
+        let skills: Vec<Skill> = crate::skills::list(project.as_deref(), &settings.disabled_skills).into_iter().filter(|s| s.enabled && s.model_invocable).collect();
+        let agents = crate::subagents::list(project.as_deref());
+        system.push_str(&extensions_prompt(&skills, &agents, &crate::plugins::Store::default().loaded()));
+        if let Some(c) = session_context.as_deref().filter(|c| !c.is_empty()) {
+            system.push_str(&format!("\n<session_context>\n{c}\n</session_context>\n"));
+        }
         system.push_str(&mcp.prompt_section());
-        // MCP tools work with or without a folder. Re-read each step so a
-        // server that connects mid-run is picked up.
-        let mut specs = if root.is_some() { tools::specs() } else { vec![] };
+        // MCP tools, skills and agents work with or without a folder. Re-read
+        // each step so a server that connects mid-run is picked up.
+        let mut specs = tools::specs();
+        if root.is_none() {
+            specs.retain(|t| t.name == "use_skill" && !skills.is_empty());
+        }
+        if !agents.is_empty() {
+            specs.push(run_agent_spec());
+        }
         specs.extend(mcp.specs());
         let mut history = session.messages.clone();
         if let Some(n) = nudge.take() {
@@ -708,6 +1042,17 @@ async fn drive(
             if turn.stop == StopReason::MaxTokens {
                 emit(app, AgentEvent::Notice { session_id: sid.clone(), message: "The reply reached the model's output limit and was cut off. Ask it to continue.".into() });
             }
+            // A Stop hook may send the model back to work, once per message.
+            if !stop_hook_used && !hooks.is_empty() {
+                stop_hook_used = true;
+                let exec = Exec { app, state, mcp, sid, root: root.as_deref(), whole_pc, cancel, checkpoint: &mut checkpoint, always: &mut always, hooks: &hooks };
+                if let Some(why) = exec.hook("Stop", None, json!({"stop_hook_active": false})).await.block {
+                    let msg = Message { role: Role::User, content: vec![Block::File { name: "stop hook".into(), text: why }] };
+                    session.messages.push(msg.clone());
+                    emit(app, AgentEvent::Message { session_id: sid.clone(), message: msg });
+                    continue;
+                }
+            }
             break;
         }
 
@@ -718,74 +1063,18 @@ async fn drive(
                 results.push(Block::ToolResult { tool_use_id: id, content: why.into(), is_error: true, meta: None });
                 continue;
             }
-            let mode = settings::load().permission_mode;
-            let is_mcp = crate::mcp::is_mcp_tool(&name);
-            let risk = if is_mcp {
-                if mcp.is_safe(&name) { Risk::Read } else { Risk::Command }
-            } else {
-                tools::risk(&name)
-            };
-            // "Always allow" covers every edit, every command, or one MCP tool.
-            let class = match (is_mcp, risk) {
-                (true, _) => name.clone(),
-                (false, Risk::Edit) => "edits".to_string(),
-                (false, _) => "commands".to_string(),
-            };
-            let needs_ok = match (risk, mode) {
-                (Risk::Read, _) => false,
-                (_, PermissionMode::FullAuto) => false,
-                (Risk::Edit, PermissionMode::AutoEdit) => false,
-                _ => !always.contains(&class),
-            };
-            if needs_ok {
-                let request_id = uuid::Uuid::new_v4().to_string();
-                let (tx, rx) = oneshot::channel();
-                state.approvals.lock().insert(request_id.clone(), tx);
-                emit(app, AgentEvent::Approval { session_id: sid.clone(), request_id: request_id.clone(), tool_use_id: id.clone(), name: name.clone(), input: input.clone() });
-                let decision = tokio::select! {
-                    d = rx => d.unwrap_or(Decision::Deny),
-                    _ = cancel.cancelled() => Decision::Deny,
-                };
-                state.approvals.lock().remove(&request_id);
-                match decision {
-                    Decision::Deny => {
-                        let msg = if cancel.is_cancelled() { "Stopped by the user." } else { "The user declined this action. Ask them how to proceed or try a different approach." };
-                        results.push(Block::ToolResult { tool_use_id: id, content: msg.into(), is_error: true, meta: None });
-                        continue;
-                    }
-                    Decision::AllowAlways => {
-                        always.insert(class);
-                    }
-                    Decision::Allow => {}
-                }
-            }
-            if is_mcp && input.get("__invalid").is_some() {
-                let block = Block::ToolResult { tool_use_id: id, content: "The tool input was not valid JSON (it may have been cut off). Please retry.".into(), is_error: true, meta: None };
-                emit(app, AgentEvent::ToolResult { session_id: sid.clone(), block: block.clone() });
-                results.push(block);
-                continue;
-            }
-            if is_mcp {
+            let mut exec = Exec { app, state, mcp, sid, root: root.as_deref(), whole_pc, cancel, checkpoint: &mut checkpoint, always: &mut always, hooks: &hooks };
+            let out = if name == "run_agent" {
+                let mut spent = vec![];
                 emit(app, AgentEvent::ToolRunning { session_id: sid.clone(), tool_use_id: id.clone() });
-                let out = tokio::select! {
-                    o = mcp.call(&name, &input) => o,
-                    _ = cancel.cancelled() => tools::ToolOutput::err("Stopped by the user."),
-                };
-                let block = Block::ToolResult { tool_use_id: id, content: out.content, is_error: out.is_error, meta: out.meta };
-                emit(app, AgentEvent::ToolResult { session_id: sid.clone(), block: block.clone() });
-                results.push(block);
-                continue;
-            }
-            let Some(root) = &root else {
-                results.push(Block::ToolResult { tool_use_id: id, content: NO_FOLDER.into(), is_error: true, meta: None });
-                continue;
-            };
-            emit(app, AgentEvent::ToolRunning { session_id: sid.clone(), tool_use_id: id.clone() });
-            let mut ctx = ToolCtx { root, unrestricted: whole_pc, disabled_skills: &settings::load().disabled_skills, checkpoint: &mut checkpoint };
-            // Stop must end a long command too, not wait for it to finish.
-            let out = tokio::select! {
-                o = tools::run(&name, &input, &mut ctx) => o,
-                _ = cancel.cancelled() => tools::ToolOutput::err("Stopped by the user."),
+                let out = run_subagent(&mut exec, http, args, &id, &input, &mut spent).await;
+                for u in &spent {
+                    session.usage.add(&args.model, u);
+                    emit(app, AgentEvent::Usage { session_id: sid.clone(), turn: u.clone(), total: session.usage.clone() });
+                }
+                out
+            } else {
+                exec.call(&id, &name, &input).await
             };
             let block = Block::ToolResult { tool_use_id: id, content: out.content, is_error: out.is_error, meta: out.meta };
             emit(app, AgentEvent::ToolResult { session_id: sid.clone(), block: block.clone() });

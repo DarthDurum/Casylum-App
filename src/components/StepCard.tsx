@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import {
-  BookOpen, Check, ChevronRight, FilePen, FilePlus2, FolderTree, ListChecks, Loader2, Search, Sparkles, SquareTerminal, X, ShieldQuestion, Plug,
+  BookOpen, Bot, Check, ChevronRight, FilePen, FilePlus2, FolderTree, ListChecks, Loader2, Search, Sparkles, SquareTerminal, X, ShieldQuestion, Plug,
 } from "lucide-react";
 import type { ToolResult, ToolUse } from "../lib/steps";
 import { stepLabel } from "../lib/steps";
@@ -18,6 +18,9 @@ const ICONS: Record<string, any> = {
   run_command: SquareTerminal,
   update_plan: ListChecks,
   use_skill: Sparkles,
+  run_agent: Bot,
+  list_mcp_resources: Plug,
+  read_mcp_resource: Plug,
 };
 
 export function StepCard({ tool, result, active, approval }: { tool: ToolUse; result?: ToolResult; active: boolean; approval?: Approval }) {
@@ -59,15 +62,16 @@ export function StepCard({ tool, result, active, approval }: { tool: ToolUse; re
 
       {approval && (
         <div className="step-approval">
+          {approval.name !== tool.name && <div className="muted small">The agent wants to use {approval.name}</div>}
           <ApprovalPreview approval={approval} />
           <div className="approval-actions">
             <button className="btn primary sm" onClick={() => decide(tool.id, "allow")}>
               Allow
             </button>
             <button className="btn sm" onClick={() => decide(tool.id, "allow_always")}>
-              {tool.name === "run_command"
+              {approval.name === "run_command"
                 ? "Allow all commands in this run"
-                : tool.name === "write_file" || tool.name === "edit_file"
+                : approval.name === "write_file" || approval.name === "edit_file"
                   ? "Allow all edits in this run"
                   : "Always allow this tool in this run"}
             </button>
@@ -90,7 +94,10 @@ export function StepCard({ tool, result, active, approval }: { tool: ToolUse; re
               </button>
             </>
           ) : (
-            <pre className="step-output">{result.content}</pre>
+            <>
+              {result.meta?.kind === "agent" && result.meta.steps?.length > 0 && <pre className="step-output">{result.meta.steps.join("\n")}</pre>}
+              <pre className="step-output">{result.content}</pre>
+            </>
           )}
         </div>
       )}

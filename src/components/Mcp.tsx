@@ -145,7 +145,7 @@ export function McpPane({ onEditing }: { onEditing: (editing: boolean) => void }
   const [open, setOpen] = useState<Record<string, "tools" | "logs" | null>>({});
   const [logs, setLogs] = useState<Record<string, string[]>>({});
 
-  useEffect(() => onEditing(view === "json"), [view]);
+  useEffect(() => void onEditing(view === "json"), [view]);
   useEffect(() => void useStore.getState().refreshMcp(), []);
 
   const refresh = () => useStore.getState().refreshMcp();
@@ -178,8 +178,8 @@ export function McpPane({ onEditing }: { onEditing: (editing: boolean) => void }
 
   const importApps = async () => {
     try {
-      const r = await api.mcpImportApps();
-      if (!r.sources.length) notify("No Claude Desktop, Claude Code, Cursor or Windsurf MCP config found on this computer.");
+      const r = await api.mcpImportApps(useStore.getState().project ?? undefined);
+      if (!r.sources.length) notify("No MCP config from Claude, Codex, Cursor, VS Code, Gemini, Antigravity or Windsurf found.");
       else if (!r.added.length) notify(`Nothing new to import from ${r.sources.join(", ")}.`);
       else notify(`Imported ${r.added.join(", ")} from ${r.sources.join(", ")}`);
       await refresh();
@@ -356,8 +356,8 @@ export function McpPane({ onEditing }: { onEditing: (editing: boolean) => void }
           <button className="btn sm" onClick={openJson}>
             <Braces size={13} /> Edit JSON
           </button>
-          <button className="btn sm" onClick={importApps} title="Copy servers from Claude Desktop, Claude Code, Cursor and Windsurf">
-            <Download size={13} /> Import from Claude…
+          <button className="btn sm" onClick={importApps} title="Copy servers from Claude, Codex, Cursor, VS Code, Gemini, Antigravity, Windsurf and this folder">
+            <Download size={13} /> Import from apps
           </button>
         </div>
       </div>
@@ -378,6 +378,7 @@ export function McpPane({ onEditing }: { onEditing: (editing: boolean) => void }
                 <div className="provider-name">
                   {s.name}
                   <span className="mcp-kind">{s.transport === "stdio" ? "local" : s.transport}</span>
+                  {s.plugin && <span className="tag">From {s.plugin}</span>}
                   {s.auto_approve_all && <span className="tag">No approval</span>}
                 </div>
                 <div className="mono muted small mcp-target" title={s.target}>
@@ -385,7 +386,9 @@ export function McpPane({ onEditing }: { onEditing: (editing: boolean) => void }
                 </div>
               </div>
               <span className={`mcp-state ${s.status}`}>
-                {s.status === "connected" ? `${s.tools.length} tool${s.tools.length === 1 ? "" : "s"}` : STATUS_LABEL[s.status]}
+                {s.status === "connected"
+                  ? [`${s.tools.length} tool${s.tools.length === 1 ? "" : "s"}`, s.prompts?.length ? `${s.prompts.length} prompt${s.prompts.length === 1 ? "" : "s"}` : "", s.resources ? "resources" : ""].filter(Boolean).join(" · ")
+                  : STATUS_LABEL[s.status]}
               </span>
               <label className="switch" title={s.status === "disabled" ? "Turn on" : "Turn off"}>
                 <input
@@ -441,6 +444,8 @@ export function McpPane({ onEditing }: { onEditing: (editing: boolean) => void }
                   <RotateCw size={13} />
                 </button>
               )}
+              {!s.plugin && (
+                <>
               <button className="icon-btn sm" title="Edit" onClick={() => void edit(s.name)}>
                 <Pencil size={13} />
               </button>
@@ -459,6 +464,8 @@ export function McpPane({ onEditing }: { onEditing: (editing: boolean) => void }
               >
                 <Trash2 size={13} />
               </ConfirmButton>
+                </>
+              )}
             </div>
             {o === "tools" && (
               <ul className="mcp-tools">

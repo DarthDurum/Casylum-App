@@ -75,7 +75,7 @@ pub fn servers_of(root: &Value) -> Result<Map<String, Value>> {
         return Ok(Map::new());
     }
     // A bare map of servers: every value looks like a server.
-    if obj.values().all(|v| v.get("command").is_some() || v.get("url").is_some() || v.get("serverUrl").is_some()) {
+    if obj.values().all(|v| ["command", "url", "serverUrl", "httpUrl"].iter().any(|k| v.get(*k).is_some())) {
         return Ok(obj.clone());
     }
     // A single server pasted on its own is ambiguous (no name), so say so.
@@ -125,7 +125,8 @@ pub fn parse_server(name: &str, v: &Value) -> Result<ServerConfig> {
     }
     let obj = v.as_object().ok_or_else(|| anyhow!("Server \"{name}\" must be an object."))?;
     let kind = obj.get("type").or_else(|| obj.get("transport")).and_then(|t| t.as_str()).unwrap_or("").to_lowercase();
-    let url = obj.get("url").or_else(|| obj.get("serverUrl")).and_then(|u| u.as_str()).map(expand);
+    // Gemini CLI calls a Streamable HTTP address "httpUrl" and an SSE one "url".
+    let url = obj.get("httpUrl").or_else(|| obj.get("url")).or_else(|| obj.get("serverUrl")).and_then(|u| u.as_str()).map(expand);
     let transport = if let Some(cmd) = obj.get("command").and_then(|c| c.as_str()) {
         if cmd.trim().is_empty() {
             return Err(anyhow!("Server \"{name}\" has an empty command."));
@@ -180,9 +181,10 @@ pub fn expand(s: &str) -> String {
             return out;
         };
         let inner = &after[..end];
-        let (var, default) = match inner.split_once(":-") {
+        // Cursor and VS Code write ${env:NAME}.
+        let (var, default) = match inner.strip_prefix("env:").unwrap_or(inner).split_once(":-") {
             Some((v, d)) => (v, Some(d)),
-            None => (inner, None),
+            None => (inner.strip_prefix("env:").unwrap_or(inner), None),
         };
         match std::env::var(var) {
             Ok(v) if !v.is_empty() => out.push_str(&v),
@@ -275,10 +277,18 @@ pub fn set_disabled(name: &str, disabled: bool) -> Result<()> {
     save_value(&root)
 }
 
-/// Config files from other apps whose servers can be imported.
-fn other_configs() -> Vec<(&'static str, PathBuf)> {
+/// Config files from other apps whose servers can be imported. A project's
+/// own files are included when the chat has a folder.
+fn other_configs(project: Option<&str>) -> Vec<(&'static str, PathBuf)> {
     let home = dirs::home_dir().unwrap_or_default();
     let mut out = vec![];
+    if let Some(p) = project.filter(|p| !p.is_empty()) {
+        let p = PathBuf::from(p);
+        out.push(("This folder", p.join(".mcp.json")));
+        out.push(("This folder (Cursor)", p.join(".cursor/mcp.json")));
+        out.push(("This folder (VS Code)", p.join(".vscode/mcp.json")));
+        out.push(("This folder (Gemini)", p.join(".gemini/settings.json")));
+    }
     // Claude Desktop
     #[cfg(target_os = "macos")]
     out.push(("Claude Desktop", home.join("Library/Application Support/Claude/claude_desktop_config.json")));
@@ -289,9 +299,45 @@ fn other_configs() -> Vec<(&'static str, PathBuf)> {
     #[cfg(all(unix, not(target_os = "macos")))]
     out.push(("Claude Desktop", home.join(".config/Claude/claude_desktop_config.json")));
     out.push(("Claude Code", home.join(".claude.json")));
+    out.push(("Codex", home.join(".codex/config.toml")));
     out.push(("Cursor", home.join(".cursor/mcp.json")));
     out.push(("Windsurf", home.join(".codeium/windsurf/mcp_config.json")));
+    out.push(("Gemini CLI", home.join(".gemini/settings.json")));
+    out.push(("Antigravity", home.join(".gemini/antigravity/mcp_config.json")));
+    out.push(("Antigravity", home.join(".gemini/config/mcp_config.json")));
+    if let Some(d) = dirs::config_dir() {
+        out.push(("VS Code", d.join("Code/User/mcp.json")));
+    }
     out
+}
+
+/// The servers in another app's config, in this one's shape.
+fn servers_in(path: &std::path::Path, text: &str) -> Option<Map<String, Value>> {
+    if path.extension().is_some_and(|x| x == "toml") {
+        // Codex: [mcp_servers.<name>] with its own key names.
+        let table: toml::Table = text.parse().ok()?;
+        let servers = serde_json::to_value(table.get("mcp_servers")?).ok()?;
+        let mut out = servers.as_object()?.clone();
+        for s in out.values_mut() {
+            let Some(o) = s.as_object_mut() else { continue };
+            let mut headers = o.remove("http_headers").and_then(|h| h.as_object().cloned()).unwrap_or_default();
+            if let Some(var) = o.remove("bearer_token_env_var").as_ref().and_then(Value::as_str) {
+                headers.insert("Authorization".into(), json!(format!("Bearer ${{{var}}}")));
+            }
+            if !headers.is_empty() {
+                o.insert("headers".into(), Value::Object(headers));
+            }
+            if let Some(t) = o.remove("tool_timeout_sec").and_then(|t| t.as_u64()) {
+                o.insert("timeout".into(), json!(t));
+            }
+            if o.remove("enabled").and_then(|e| e.as_bool()) == Some(false) {
+                o.insert("disabled".into(), json!(true));
+            }
+        }
+        return Some(out);
+    }
+    let v: Value = serde_json::from_str(text).ok()?;
+    v.get("mcpServers").or_else(|| v.get("servers")).and_then(|m| m.as_object()).cloned()
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -301,21 +347,17 @@ pub struct ImportReport {
     pub sources: Vec<String>,
 }
 
-/// Copy servers from Claude Desktop, Claude Code, Cursor and Windsurf into
-/// Casylum's config. Servers whose name is already used are left alone.
-pub fn import_from_apps() -> Result<ImportReport> {
+/// Copy servers other apps are configured with into Casylum's config. Servers
+/// whose name is already used are left alone.
+pub fn import_from_apps(project: Option<&str>) -> Result<ImportReport> {
     let mut root = load_value()?;
     let mut report = ImportReport { added: vec![], skipped: vec![], sources: vec![] };
-    for (app, path) in other_configs() {
+    for (app, path) in other_configs(project) {
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
-        let Some(found) = v.get("mcpServers").and_then(|m| m.as_object()) else { continue };
-        if found.is_empty() {
-            continue;
-        }
+        let Some(found) = servers_in(&path, &text).filter(|m| !m.is_empty()) else { continue };
         report.sources.push(app.to_string());
         let servers = root["mcpServers"].as_object_mut().expect("normalised");
-        for (name, server) in found {
+        for (name, server) in &found {
             if servers.contains_key(name) || parse_server(name, server).is_err() {
                 report.skipped.push(name.clone());
                 continue;
@@ -357,6 +399,17 @@ mod tests {
         let vs = normalise(r#"{"servers": {"gh": {"type": "http", "url": "https://api.githubcopilot.com/mcp/"}}}"#).unwrap();
         assert!(vs["mcpServers"]["gh"].is_object());
         assert!(normalise(r#"{"mcpServers": {"bad": {"args": []}}}"#).is_err());
+    }
+
+    #[test]
+    fn reads_other_apps_configs() {
+        let codex = servers_in(std::path::Path::new("config.toml"), "[mcp_servers.gh]\nurl = \"https://x.dev/mcp\"\nbearer_token_env_var = \"GH\"\n[mcp_servers.off]\ncommand = \"x\"\nenabled = false\n").unwrap();
+        assert_eq!(codex["gh"]["headers"]["Authorization"], "Bearer ${GH}");
+        assert_eq!(codex["off"]["disabled"], true);
+        let gemini = parse_server("g", &json!({"httpUrl": "https://x.dev/mcp"})).unwrap();
+        assert!(matches!(gemini.transport, Transport::Http { .. }));
+        std::env::set_var("CASYLUM_TEST_ENV", "v");
+        assert_eq!(expand("${env:CASYLUM_TEST_ENV}"), "v");
     }
 
     #[test]
