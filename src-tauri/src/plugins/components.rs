@@ -115,6 +115,37 @@ pub fn read_manifest(dir: &Path, entry: &Value) -> Manifest {
     Manifest { display_name: display, version: pick("version"), description: pick("description"), name, format: format.to_string(), raw }
 }
 
+/// The one plugin folder inside a package that isn't a plugin itself, such as a
+/// zip that keeps the plugin beside a readme or a loose copy of its skill.
+pub fn nested_plugin(root: &Path) -> Option<PathBuf> {
+    let plugin = |d: &Path| [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "gemini-extension.json"].iter().any(|f| d.join(f).is_file());
+    let own = [".claude-plugin", ".codex-plugin", ".cursor-plugin", "plugin.json", "gemini-extension.json", "manifest.json", "skills", "commands", "agents", "hooks", ".mcp.json", "SKILL.md"];
+    if own.iter().any(|f| root.join(f).exists()) {
+        return None;
+    }
+    let mut found = vec![];
+    let mut level = vec![root.to_path_buf()];
+    for _ in 0..3 {
+        let mut next = vec![];
+        for dir in level {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if !e.file_type().is_ok_and(|t| t.is_dir()) || name.starts_with('.') || name == "node_modules" {
+                    continue;
+                }
+                if plugin(&e.path()) {
+                    found.push(e.path());
+                } else {
+                    next.push(e.path());
+                }
+            }
+        }
+        level = next;
+    }
+    // With several there is no telling which one was meant.
+    (found.len() == 1).then(|| found.remove(0))
+}
+
 /// The values of a manifest key that may be a string, an array or a mix.
 fn list_of(v: Option<&Value>) -> Vec<Value> {
     match v {

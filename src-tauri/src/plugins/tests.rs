@@ -205,3 +205,32 @@ async fn live_marketplaces_install() {
     }
     let _ = std::fs::remove_dir_all(t);
 }
+
+#[tokio::test]
+async fn finds_the_plugin_inside_a_package_and_runs_its_instruction_hook() {
+    let (store, t) = store();
+    let src = t.join("pack");
+    let skill = "---\nname: max\ndescription: Work to a high standard\n---\n# Standard";
+    write(&src, "skill/max/SKILL.md", skill);
+    write(&src, "system-prompt.txt", "x");
+    write(&src, "plugin/max/.claude-plugin/plugin.json", r#"{"name":"max-work","version":"1.0.0"}"#);
+    write(&src, "plugin/max/skills/max/SKILL.md", skill);
+    write(&src, "plugin/max/hooks/hooks.json", r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo 'Apply this:' && cat \"${CLAUDE_PLUGIN_ROOT}/skills/max/SKILL.md\""}]}]}}"#);
+
+    let p = preview(&store, &src).await;
+    assert_eq!((p.name.as_str(), p.format.as_str(), p.contents.skills.len(), p.contents.hooks.len()), ("max-work", "claude", 1, 1));
+    store.install(&p.staging_id, BTreeMap::new()).unwrap();
+
+    let loaded = &store.loaded()[0];
+    let hook = crate::hooks::Hook {
+        plugin: "max-work".into(),
+        event: "SessionStart".into(),
+        matcher: String::new(),
+        command: loaded.expand(&loaded.parts.hooks[0].command, false),
+        timeout: std::time::Duration::from_secs(10),
+        env: loaded.env(),
+    };
+    let out = crate::hooks::run(&[hook], "SessionStart", None, serde_json::json!({}), None, "s").await;
+    assert_eq!((out.errors.len(), out.context.len()), (0, 1), "{out:?}");
+    assert!(out.context[0].starts_with("Apply this:\n") && out.context[0].ends_with("# Standard"));
+}

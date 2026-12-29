@@ -96,6 +96,58 @@ fn shell(command: &str) -> tokio::process::Command {
     }
 }
 
+/// `echo` and `cat` joined by `&&` is how plugins hand the model their
+/// instructions. Windows has no `cat` without Git Bash, so such a command is run
+/// here, the same on every system. `None`: it does more than that.
+fn plain(command: &str) -> Option<Vec<Vec<String>>> {
+    let mut steps = vec![vec![]];
+    let mut word: Option<String> = None;
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' | '"' => {
+                let w = word.get_or_insert_default();
+                loop {
+                    match chars.next()? {
+                        q if q == c => break,
+                        '$' | '`' if c == '"' => return None,
+                        q => w.push(q),
+                    }
+                }
+            }
+            ' ' | '\t' => steps.last_mut()?.extend(word.take()),
+            '&' if chars.next_if_eq(&'&').is_some() => {
+                steps.last_mut()?.extend(word.take());
+                steps.push(vec![]);
+            }
+            '&' | '|' | ';' | '<' | '>' | '(' | ')' | '$' | '`' | '*' | '?' | '~' | '{' | '}' | '#' | '\n' | '\r' => return None,
+            c => word.get_or_insert_default().push(c),
+        }
+    }
+    steps.last_mut()?.extend(word);
+    let known = |s: &Vec<String>| matches!(s.first().map(String::as_str), Some("echo" | "cat")) && s.len() > 1 && !s[1].starts_with('-');
+    steps.iter().all(known).then_some(steps)
+}
+
+/// Exit code, stdout and stderr of a command `plain` understood.
+fn run_plain(steps: &[Vec<String>], cwd: &Path) -> (i32, String, String) {
+    let mut out = String::new();
+    for step in steps {
+        if step[0] == "echo" {
+            out.push_str(&step[1..].join(" "));
+            out.push('\n');
+            continue;
+        }
+        for file in &step[1..] {
+            match std::fs::read(cwd.join(file)) {
+                Ok(bytes) => out.push_str(&String::from_utf8_lossy(&bytes)),
+                Err(e) => return (1, out, format!("cat: {file}: {e}")),
+            }
+        }
+    }
+    (0, out, String::new())
+}
+
 fn read_output(event: &str, code: Option<i32>, stdout: &str, stderr: &str, out: &mut Outcome) {
     let stderr = stderr.trim();
     if code == Some(2) {
@@ -154,7 +206,20 @@ pub async fn run(hooks: &[Hook], event: &str, tool: Option<&str>, mut payload: V
     }
     let input = payload.to_string();
     for h in hooks.iter().filter(|h| h.event == event && matches(&h.matcher, tool)) {
-        let mut c = shell(&h.command.replace("${CLAUDE_PROJECT_DIR}", &cwd.to_string_lossy()));
+        let command = h.command.replace("${CLAUDE_PROJECT_DIR}", &cwd.to_string_lossy());
+        if let Some(steps) = plain(&command) {
+            let (code, stdout, stderr) = run_plain(&steps, &cwd);
+            let mut one = Outcome::default();
+            read_output(event, Some(code), &stdout, &stderr, &mut one);
+            out.context.extend(one.context);
+            out.errors.extend(one.errors.into_iter().map(|e| format!("{} {event} hook: {e}", h.plugin)));
+            if one.block.is_some() {
+                out.block = one.block;
+                break;
+            }
+            continue;
+        }
+        let mut c = shell(&command);
         c.current_dir(&cwd)
             .envs(&h.env)
             .env("CLAUDE_PROJECT_DIR", &cwd)
@@ -201,6 +266,15 @@ mod tests {
 
     async fn pre(hooks: &[Hook], tool: &str) -> Outcome {
         run(hooks, "PreToolUse", Some(tool), json!({"tool_input": {"command": "rm -rf /", "path": "a"}}), None, "s").await
+    }
+
+    #[test]
+    fn only_echo_and_cat_skip_the_shell() {
+        let steps = plain(r#"echo 'a && $b' && cat "C:\Users\O'Neil\x.md""#).unwrap();
+        assert_eq!(steps, [vec!["echo", "a && $b"], vec!["cat", r"C:\Users\O'Neil\x.md"]]);
+        for other in ["echo $HOME", "cat a | sh", "echo a; rm b", "echo a > b", "echo \"$(id)\"", "echo -e x", "node x.js", "echo a && ./run.sh"] {
+            assert!(plain(other).is_none(), "{other}");
+        }
     }
 
     #[tokio::test]
