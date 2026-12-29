@@ -618,6 +618,7 @@ async fn plugin_inspect_update(st: State<'_, App>, name: String) -> Res<plugins:
 fn plugin_install(st: State<'_, App>, staging_id: String, config: std::collections::BTreeMap<String, String>) -> Res<String> {
     let name = plugins::Store::default().install(&staging_id, config).map_err(e)?;
     st.mcp.sync();
+    st.agent.session_context.lock().clear();
     Ok(name)
 }
 
@@ -630,6 +631,7 @@ fn plugin_discard(staging_id: String) {
 fn plugin_remove(st: State<'_, App>, name: String) -> Res<()> {
     plugins::Store::default().remove(&name).map_err(e)?;
     st.mcp.sync();
+    st.agent.session_context.lock().clear();
     Ok(())
 }
 
@@ -637,6 +639,7 @@ fn plugin_remove(st: State<'_, App>, name: String) -> Res<()> {
 fn plugin_set_enabled(st: State<'_, App>, name: String, enabled: bool) -> Res<()> {
     plugins::Store::default().set_enabled(&name, enabled).map_err(e)?;
     st.mcp.sync();
+    st.agent.session_context.lock().clear();
     Ok(())
 }
 
@@ -644,6 +647,7 @@ fn plugin_set_enabled(st: State<'_, App>, name: String, enabled: bool) -> Res<()
 fn plugin_set_config(st: State<'_, App>, name: String, config: std::collections::BTreeMap<String, String>) -> Res<()> {
     plugins::Store::default().set_config(&name, config).map_err(e)?;
     st.mcp.sync();
+    st.agent.session_context.lock().clear();
     Ok(())
 }
 

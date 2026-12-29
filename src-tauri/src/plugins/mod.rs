@@ -347,7 +347,7 @@ impl Store {
         let _ = std::fs::remove_dir_all(self.base.join("staging"));
         let id = uuid::Uuid::new_v4().to_string();
         let work = self.staging(&id)?;
-        let root = match fetch::fetch(http, &source, &work).await {
+        let mut root = match fetch::fetch(http, &source, &work).await {
             Ok(r) => r,
             Err(e) => {
                 self.discard(&id);
@@ -374,6 +374,9 @@ impl Store {
                     return Ok(Inspection::Marketplace { catalog: catalog? });
                 }
             }
+        }
+        if entry.is_null() {
+            root = components::nested_plugin(&root).unwrap_or(root);
         }
         let manifest = components::read_manifest(&root, &entry);
         let name = safe_name(if manifest.name.is_empty() { &fallback } else { &manifest.name });
