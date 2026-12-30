@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, FileUp, FolderGit2, Globe, Plus, Puzzle, Sparkles, Trash2 } from "lucide-react";
+import { ArrowLeft, FileUp, FolderGit2, Globe, Plus, Power, PowerOff, Puzzle, Sparkles, Trash2, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api, type Skill } from "../lib/api";
@@ -51,6 +51,26 @@ function ScopeButton({ icon, label, onPick, hasFolder }: { icon: React.ReactNode
   );
 }
 
+/** A checkbox for one skill or a whole list; `some` shows the dash for a partly selected list. */
+function SelectBox({ label, on, some, onChange }: { label: string; on: boolean; some?: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <input
+      type="checkbox"
+      className="select-box"
+      aria-label={label}
+      title={label}
+      checked={on}
+      ref={(el) => {
+        if (el) el.indeterminate = !on && !!some;
+      }}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => onChange(e.target.checked)}
+    />
+  );
+}
+
+const count = (n: number) => `${n} ${n === 1 ? "skill" : "skills"}`;
+
 /** Skills page inside Settings: a list, and an editor for one skill. */
 export function SkillsPane({ onEditing, onDirty }: { onEditing: (editing: boolean) => void; onDirty?: (dirty: boolean) => void }) {
   const project = useStore((s) => s.project) ?? undefined;
@@ -63,8 +83,51 @@ export function SkillsPane({ onEditing, onDirty }: { onEditing: (editing: boolea
   const dirty = !!draft && draft.content !== saved;
   const [paths, setPaths] = useState<{ global: string; project: string | null }>({ global: "", project: null });
 
+  // Folders of the ticked skills. Only what is still listed counts.
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const chosen = skills.filter((s) => picked.has(s.dir));
+  const deletable = chosen.filter((s) => s.editable);
+  const pick = (list: Skill[], on: boolean) =>
+    setPicked((p) => {
+      const next = new Set(p);
+      for (const s of list) on ? next.add(s.dir) : next.delete(s.dir);
+      return next;
+    });
+
+  const setEnabled = async (list: Skill[], enabled: boolean) => {
+    setBusy(true);
+    try {
+      await api.skillsToggle(
+        list.map(({ scope, name }) => ({ scope, name })),
+        enabled,
+      );
+      await useStore.getState().reloadSettings();
+      notify(`Turned ${enabled ? "on" : "off"} ${count(list.length)}`);
+    } catch (e) {
+      notify(String(e));
+    }
+    await load();
+    setBusy(false);
+  };
+
+  const deleteChosen = async () => {
+    setBusy(true);
+    try {
+      const { deleted, errors } = await api.skillsDelete(deletable.map((s) => s.dir));
+      notify(`Deleted ${count(deleted.length)}${errors.length ? `. Couldn't delete: ${errors.join("; ")}` : ""}`);
+    } catch (e) {
+      notify(String(e));
+    }
+    await load();
+    setBusy(false);
+  };
+
   const load = async () => {
-    setSkills(await api.skillsList(project));
+    const list = await api.skillsList(project);
+    setSkills(list);
+    // Forget ticks on skills that are gone, so one that comes back isn't ticked.
+    setPicked((p) => new Set(list.filter((s) => p.has(s.dir)).map((s) => s.dir)));
     setPaths(await api.skillsPaths(project));
   };
   useEffect(() => {
@@ -253,6 +316,41 @@ export function SkillsPane({ onEditing, onDirty }: { onEditing: (editing: boolea
         </div>
       </div>
       {dropping && <div className="skill-drop">Drop .md, .zip or .skill files to add them for all chats</div>}
+      {skills.length > 0 && (
+        <div className={`skill-bulk ${chosen.length ? "on" : ""}`} role="toolbar" aria-label="Change several skills">
+          <SelectBox label="Select all skills" on={chosen.length === skills.length} some={chosen.length > 0} onChange={(on) => pick(skills, on)} />
+          <span className="skill-bulk-count">{chosen.length ? `${chosen.length} selected` : count(skills.length)}</span>
+          <div className="spacer" />
+          <button className="btn sm" disabled={busy || !(chosen.length ? chosen : skills).some((s) => !s.enabled)} onClick={() => setEnabled(chosen.length ? chosen : skills, true)}>
+            <Power size={13} /> {chosen.length ? "Turn on" : "Turn all on"}
+          </button>
+          <button className="btn sm" disabled={busy || !(chosen.length ? chosen : skills).some((s) => s.enabled)} onClick={() => setEnabled(chosen.length ? chosen : skills, false)}>
+            <PowerOff size={13} /> {chosen.length ? "Turn off" : "Turn all off"}
+          </button>
+          {chosen.length > 0 && (
+            <>
+              <ConfirmButton
+                key={deletable.map((s) => s.dir).join("|")}
+                className="btn sm danger"
+                label={deletable.length ? `Delete ${count(deletable.length)} (removes their folders)` : "These come from a plugin or another app, so they can't be deleted here"}
+                confirmLabel={`${count(deletable.length)}?`}
+                disabled={busy || !deletable.length}
+                onConfirm={deleteChosen}
+              >
+                <Trash2 size={13} /> Delete
+              </ConfirmButton>
+              <button className="icon-btn sm" aria-label="Clear selection" title="Clear selection" onClick={() => setPicked(new Set())}>
+                <X size={14} />
+              </button>
+            </>
+          )}
+          {deletable.length < chosen.length && (
+            <small className="skill-bulk-note">
+              {deletable.length ? `${chosen.length - deletable.length} of these can only be turned on or off` : "These can only be turned on or off"}: they come from a plugin or another app.
+            </small>
+          )}
+        </div>
+      )}
       {groups.map(([scope, label]) => {
         const list = skills.filter((s) => s.scope === scope);
         if (scope === "project" && !project) return null;
@@ -260,18 +358,22 @@ export function SkillsPane({ onEditing, onDirty }: { onEditing: (editing: boolea
         return (
           <div key={scope} className="skill-group">
             <div className="menu-label">
+              {list.length > 0 && (
+                <SelectBox label={`Select all in ${label}`} on={list.every((s) => picked.has(s.dir))} some={list.some((s) => picked.has(s.dir))} onChange={(on) => pick(list, on)} />
+              )}
               {scope === "project" ? <FolderGit2 size={12} /> : scope === "plugin" ? <Puzzle size={12} /> : <Globe size={12} />} {label}
             </div>
             {list.length === 0 && <div className="rail-empty">None yet</div>}
             {list.map((s) => (
               <div
                 key={s.dir}
-                className="skill-row"
+                className={`skill-row ${picked.has(s.dir) ? "picked" : ""}`}
                 role="button"
                 tabIndex={0}
                 onClick={() => openSkill(s)}
                 onKeyDown={(e) => e.target === e.currentTarget && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), void openSkill(s))}
               >
+                <SelectBox label={`Select ${s.name}`} on={picked.has(s.dir)} onChange={(on) => pick([s], on)} />
                 <Sparkles size={13} />
                 <div className="skill-meta">
                   <span>

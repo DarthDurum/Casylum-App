@@ -339,6 +339,10 @@ export const api = {
     invoke<string>("skill_save", { scope, project, name, content }),
   skillDelete: (dir: string) => invoke<void>("skill_delete", { dir }),
   skillToggle: (scope: string, name: string, enabled: boolean) => invoke<void>("skill_toggle", { scope, name, enabled }),
+  /** Switch several skills on or off at once. */
+  skillsToggle: (skills: Array<Pick<Skill, "scope" | "name">>, enabled: boolean) => invoke<void>("skills_toggle", { skills, enabled }),
+  /** Delete several skills; the ones that fail are listed in `errors`. */
+  skillsDelete: (dirs: string[]) => invoke<{ deleted: string[]; errors: string[] }>("skills_delete", { dirs }),
   skillImportZip: (path: string, scope: "global" | "project", project?: string) =>
     invoke<ImportedSkill[]>("skill_import_zip", { path, scope, project }),
   /** Install skills from .md, .zip or .skill files. */

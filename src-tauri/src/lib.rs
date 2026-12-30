@@ -426,13 +426,21 @@ fn skill_delete(dir: String) -> Res<()> {
 
 #[tauri::command]
 fn skill_toggle(scope: String, name: String, enabled: bool) -> Res<()> {
+    skills_toggle(vec![skills::SkillRef { scope, name }], enabled)
+}
+
+/// Switch several skills on or off with one write to the settings file.
+#[tauri::command]
+fn skills_toggle(skills: Vec<skills::SkillRef>, enabled: bool) -> Res<()> {
     let mut s = settings::load();
-    let key = format!("{scope}:{name}");
-    s.disabled_skills.retain(|k| k != &key);
-    if !enabled {
-        s.disabled_skills.push(key);
-    }
+    skills::set_enabled(&mut s.disabled_skills, &skills, enabled);
     settings::save(&s).map_err(e)
+}
+
+/// Delete several skills. One that can't be deleted doesn't stop the rest.
+#[tauri::command]
+async fn skills_delete(dirs: Vec<String>) -> Res<skills::DeleteReport> {
+    tauri::async_runtime::spawn_blocking(move || skills::delete_many(&dirs)).await.map_err(e)
 }
 
 /// Install skills from a .zip or .skill file.
@@ -784,6 +792,8 @@ pub fn run() {
             skill_save,
             skill_delete,
             skill_toggle,
+            skills_toggle,
+            skills_delete,
             skills_paths,
             plugin_list,
             plugin_inspect,

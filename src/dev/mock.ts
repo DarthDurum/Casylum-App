@@ -106,6 +106,14 @@ const mockMarket = {
 
 const mockKeys = ["sk-…9f2c", "sk-…41ad", "sk-…c07e"];
 
+const mockSkills = [
+  { name: "release-notes", description: "Write release notes from merged changes", scope: "project", dir: "/x/.casylum/skills/release-notes", enabled: true, source: "casylum", editable: true },
+  { name: "api-docs", description: "Write reference docs for a public API", scope: "global", dir: "/home/.casylum/skills/api-docs", enabled: true, source: "casylum", editable: true },
+  { name: "pdf-tools", description: "Read, merge and fill in PDF files", scope: "global", dir: "/home/.casylum/skills/pdf-tools", enabled: true, source: "casylum", editable: true },
+  { name: "react-review", description: "Review React components for accessibility and performance", scope: "global", dir: "/home/.claude/skills/react-review", enabled: true, source: "claude", editable: false },
+  { name: "superpowers:systematic-debugging", description: "Use when encountering any bug or test failure, before proposing fixes", scope: "plugin", dir: "/x/p/debug", enabled: true, source: "superpowers", editable: false },
+];
+
 export function installMock() {
   localStorage.setItem("onboarded", new URLSearchParams(location.search).has("onboard") ? "0" : "1");
   mockWindows("main");
@@ -174,11 +182,19 @@ export function installMock() {
         case "load_session":
           return { id: args.id, project: settings.recent_projects[0], title: "", created_at: 0, updated_at: 0, provider: "anthropic", model: "claude-opus-5-5", messages: args.id === "s1" ? messages : [], runs: [], usage: { input_tokens: 48210, output_tokens: 3120, cached_tokens: 41000, cost_usd: 0.31, peak_turns: 3, context_tokens: 182400, context_window: 1000000, by_model: { "claude-fable-5-2": { input_tokens: 40210, output_tokens: 2620, cached_tokens: 36000, cost_usd: 0.27 }, "claude-opus-5-5": { input_tokens: 8000, output_tokens: 500, cached_tokens: 5000, cost_usd: 0.04 } } } };
         case "skills_list":
-          return [
-            { name: "release-notes", description: "Write release notes from merged changes", scope: "project", dir: "/x/.casylum/skills/release-notes", enabled: true, source: "casylum", editable: true },
-            { name: "react-review", description: "Review React components for accessibility and performance", scope: "global", dir: "/home/.casylum/skills/react-review", enabled: true, source: "claude", editable: false },
-            { name: "superpowers:systematic-debugging", description: "Use when encountering any bug or test failure, before proposing fixes", scope: "plugin", dir: "/x/p/debug", enabled: true, source: "superpowers", editable: false },
-          ];
+          return mockSkills.map((s) => ({ ...s }));
+        case "skill_toggle":
+        case "skills_toggle": {
+          const refs: Array<{ scope: string; name: string }> = args.skills ?? [args];
+          for (const s of mockSkills) if (refs.some((r) => r.scope === s.scope && r.name === s.name)) s.enabled = args.enabled;
+          return;
+        }
+        case "skill_delete":
+        case "skills_delete": {
+          const dirs: string[] = args.dirs ?? [args.dir];
+          for (const d of dirs) mockSkills.splice(mockSkills.findIndex((s) => s.dir === d), 1);
+          return { deleted: dirs, errors: [] };
+        }
         case "projects_list":
           return [
             { id: "p1", name: "Shopfront", folder: "/Users/you/code/shopfront", instructions: "TypeScript + React. Keep components small.", created_at: 0 },
