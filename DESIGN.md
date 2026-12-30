@@ -10,6 +10,7 @@ Three flat columns, separated by 1px lines, with no floating cards:
 - **Chat**: a 52px header (project / chat title, token usage, panel toggle) above one centred column, at most 768px wide.
   - Your messages sit right-aligned in a tinted bubble. The agent's replies are plain text with no bubble.
   - Tool steps are a flat list of rows: icon, verb, target, then status. When a step expands, a short rounded elbow drops from its icon into the output, tinted by the step's status.
+  - When a reply hits the model's output limit and goes on by itself, a thin accent line labelled "auto continue" separates the two parts. The hidden message that asks the model to continue is never shown.
   - While a run is going, the last line says "Working for 12s", or "Waiting for your approval".
   - The composer is a rounded box: permission mode on the left, model and send on the right.
 - **Side panel** (resizable, 440px by default): Plan, Changes, Files and Terminal tabs.

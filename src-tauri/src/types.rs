@@ -68,6 +68,13 @@ pub enum Block {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool: Option<String>,
     },
+    /// Follows a reply that hit the model's output limit, in a user message.
+    /// The chat shows it as a thin line, and `wire_messages` turns it into a
+    /// hidden "continue".
+    OutputLimit {
+        /// Casylum had the model go on by itself, without asking the user.
+        continued: bool,
+    },
 }
 
 impl Block {

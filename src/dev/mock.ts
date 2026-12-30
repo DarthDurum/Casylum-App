@@ -73,6 +73,7 @@ let settings: Settings = {
   recent_projects: ["/Users/you/code/shopfront"],
   disabled_skills: [],
   auto_update: true,
+  auto_continue: true,
   prompt_cache: true,
   cache_keepalive_min: 15,
   long_context: "off",

@@ -87,6 +87,26 @@ export function SettingsModal() {
                   ))}
                 </div>
               </label>
+              <label>
+                <span>Auto continue</span>
+                <div className="seg">
+                  {(
+                    [
+                      [true, "On"],
+                      [false, "Off"],
+                    ] as const
+                  ).map(([v, l]) => (
+                    <button key={l} className={settings.auto_continue === v ? "on" : ""} onClick={() => update({ auto_continue: v })}>
+                      {l}
+                    </button>
+                  ))}
+                </div>
+                <small className="muted small field-note">
+                  {settings.auto_continue
+                    ? "When a reply reaches the model's output limit, Casylum has the model continue and marks the spot with a thin line. After 10 limits in a row it stops and waits for you."
+                    : "When a reply reaches the model's output limit, it stops there until you send a message."}
+                </small>
+              </label>
               <UpdatesRow />
             </div>
           )}
