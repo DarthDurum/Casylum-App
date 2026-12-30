@@ -2098,6 +2098,47 @@ body.dragging .panel-drag {
   color: var(--accent);
   flex-shrink: 0;
 }
+.skill-row.picked {
+  background: var(--accent-soft);
+}
+.select-box {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.skill-group .menu-label {
+  padding-left: 10px;
+}
+/* Acts on the ticked skills, or on all of them when none is ticked. */
+.skill-bulk {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px 7px 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.skill-bulk.on {
+  border-color: var(--accent);
+}
+.skill-bulk-count {
+  margin-left: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.skill-bulk-note {
+  flex-basis: 100%;
+  font-size: 11.5px;
+  color: var(--muted);
+}
 .skill-meta {
   flex: 1;
   min-width: 0;

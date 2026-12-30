@@ -8,7 +8,7 @@
 //! skills that installed plugins ship.
 
 use anyhow::{anyhow, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize)]
@@ -188,6 +188,43 @@ pub fn delete(dir: &str) -> Result<()> {
     }
     std::fs::remove_dir_all(p)?;
     Ok(())
+}
+
+/// What the on/off switches are stored by.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SkillRef {
+    pub scope: String,
+    pub name: String,
+}
+
+/// Add `skills` to the switched-off list, or take them out of it.
+pub fn set_enabled(disabled: &mut Vec<String>, skills: &[SkillRef], enabled: bool) {
+    let keys: std::collections::BTreeSet<String> = skills.iter().map(|s| format!("{}:{}", s.scope, s.name)).collect();
+    disabled.retain(|k| !keys.contains(k));
+    if !enabled {
+        disabled.extend(keys);
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct DeleteReport {
+    /// Folders that were deleted.
+    pub deleted: Vec<String>,
+    pub errors: Vec<String>,
+}
+
+pub fn delete_many(dirs: &[String]) -> DeleteReport {
+    let mut out = DeleteReport::default();
+    for dir in dirs {
+        match delete(dir) {
+            Ok(()) => out.deleted.push(dir.clone()),
+            Err(e) => {
+                let name = Path::new(dir).file_name().unwrap_or_default().to_string_lossy().to_string();
+                out.errors.push(format!("{name}: {e}"));
+            }
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -436,6 +473,35 @@ pub fn import_files(paths: &[String], scope: &str, project_root: Option<&str>) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn switches_several_skills_at_once() {
+        let r = |scope: &str, name: &str| super::SkillRef { scope: scope.into(), name: name.into() };
+        let mut off = vec!["global:a".to_string(), "global:keep".to_string()];
+        super::set_enabled(&mut off, &[r("global", "a"), r("project", "a"), r("plugin", "p:x")], false);
+        assert_eq!(off, ["global:keep", "global:a", "plugin:p:x", "project:a"]);
+        super::set_enabled(&mut off, &[r("global", "a"), r("plugin", "p:x")], true);
+        assert_eq!(off, ["global:keep", "project:a"]);
+    }
+
+    #[test]
+    fn deletes_several_skills_and_only_casylums_own() {
+        let tmp = std::env::temp_dir().join(format!("casylum-del-{}", uuid::Uuid::new_v4()));
+        let make = |rel: &str| {
+            let d = tmp.join(rel);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("SKILL.md"), "Body").unwrap();
+            d
+        };
+        let (a, b) = (make(".casylum/skills/a"), make(".casylum/skills/b"));
+        let (kept, claude) = (make(".casylum/skills/kept"), make(".claude/skills/c"));
+        let dirs: Vec<String> = [&a, &claude, &b].iter().map(|d| d.to_string_lossy().to_string()).collect();
+        let report = super::delete_many(&dirs);
+        assert_eq!(report.deleted, [dirs[0].clone(), dirs[2].clone()]);
+        assert_eq!(report.errors.len(), 1);
+        assert!(!a.exists() && !b.exists() && kept.exists() && claude.exists());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     #[test]
     fn imports_skills_from_zip() {
         use std::io::Write;
