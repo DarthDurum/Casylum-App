@@ -477,6 +477,9 @@ async fn run_subagent(exec: &mut Exec<'_>, http: &reqwest::Client, args: &SendAr
     let mut messages = vec![Message::user_text(task)];
     let mut steps: Vec<String> = vec![];
     let mut report = String::new();
+    // The start of a report that is being continued after an output limit.
+    let mut report_so_far = String::new();
+    let mut limit_hits = 0;
     let mut failed = None;
     for round in 0.. {
         if exec.cancel.is_cancelled() {
@@ -487,11 +490,12 @@ async fn run_subagent(exec: &mut Exec<'_>, http: &reqwest::Client, args: &SendAr
             report.push_str("\n\n(The agent reached its step limit before finishing.)");
             break;
         }
+        let wired = wire_messages(&messages);
         let req = TurnRequest {
             provider: &args.provider,
             model: &args.model,
             system: &system,
-            messages: &messages,
+            messages: &wired,
             tools: &specs,
             api_key: None,
             base_url: crate::providers::base_url(&args.provider, &settings),
@@ -522,20 +526,41 @@ async fn run_subagent(exec: &mut Exec<'_>, http: &reqwest::Client, args: &SendAr
         usage.push(turn.usage.clone());
         let text: Vec<&str> = turn.content.iter().filter_map(|b| if let Block::Text { text } = b { Some(text.as_str()) } else { None }).collect();
         if !text.is_empty() {
-            report = text.join("\n");
+            report = format!("{report_so_far}{}", text.join("\n"));
         }
+        let hit_limit = turn.stop == StopReason::MaxTokens;
+        limit_hits = if hit_limit { limit_hits + 1 } else { 0 };
         let uses: Vec<(String, String, Value)> = turn.content.iter().filter_map(|b| match b {
             Block::ToolUse { id, name, input, .. } => Some((id.clone(), name.clone(), input.clone())),
             _ => None,
         }).collect();
         if uses.is_empty() {
-            break;
+            if !hit_limit {
+                break;
+            }
+            let blank = is_blank(&turn.content);
+            if !may_continue(limit_hits, blank) {
+                report.push_str("\n\n(The agent's reply was cut off at the model's output limit.)");
+                break;
+            }
+            if blank {
+                messages.push(Message::user_text(NO_OUTPUT));
+                continue;
+            }
+            if !text.is_empty() {
+                report_so_far = format!("{report}\n");
+            }
+            messages.push(Message { role: Role::Assistant, content: turn.content.clone() });
+            messages.push(Message { role: Role::User, content: vec![Block::OutputLimit { continued: true }] });
+            continue;
         }
+        report_so_far.clear();
         messages.push(Message { role: Role::Assistant, content: turn.content.clone() });
         let mut results = vec![];
+        let cut_call = cut_call(&turn);
         for (id, name, input) in uses {
-            let out = if turn.stop == StopReason::MaxTokens {
-                ToolOutput::err("Output limit reached before this call finished; retry with a smaller step.")
+            let out = if cut_call.as_deref() == Some(id.as_str()) {
+                ToolOutput::err(CUT_CALL)
             } else if !specs.iter().any(|t| t.name == name) {
                 ToolOutput::err(format!("This agent can't use {name}."))
             } else {
@@ -544,6 +569,9 @@ async fn run_subagent(exec: &mut Exec<'_>, http: &reqwest::Client, args: &SendAr
                 exec.call(card, &name, &input).await
             };
             results.push(Block::ToolResult { tool_use_id: id, content: out.content, is_error: out.is_error, meta: None });
+        }
+        if hit_limit {
+            results.push(Block::OutputLimit { continued: true });
         }
         messages.push(Message { role: Role::User, content: results });
     }
@@ -557,6 +585,53 @@ async fn run_subagent(exec: &mut Exec<'_>, http: &reqwest::Client, args: &SendAr
 
 /// Model turns an agent may take on one task.
 const MAX_AGENT_STEPS: usize = 40;
+
+/// Output limits a run may hit in a row before it stops and waits for the
+/// user, so a model that never finishes can't spend without end.
+const MAX_AUTO_CONTINUES: usize = 10;
+
+/// The same, for replies that used the whole limit without writing anything:
+/// there is nothing to go on from, so more tries rarely help.
+const MAX_BLANK_CONTINUES: usize = 2;
+
+const CUT_CALL: &str = "You reached your output limit before this call was finished, so it did not run. Send it again in smaller pieces: for example, write a long file in several calls.";
+
+const NO_OUTPUT: &str = "You used your whole output limit on reasoning before writing anything, and that reasoning is gone. Reason briefly this time, then answer or act right away.";
+
+/// Whether a reply that hit the output limit (for the `hits`th time in a row)
+/// is continued without asking. Reads the setting afresh, so switching it off
+/// during a long reply works for that reply.
+fn may_continue(hits: usize, blank: bool) -> bool {
+    hits <= if blank { MAX_BLANK_CONTINUES } else { MAX_AUTO_CONTINUES } && settings::load().auto_continue
+}
+
+fn limit_notice(hits: usize, blank: bool) -> String {
+    if blank {
+        "The model used its whole output limit on thinking and wrote nothing. Try a lower thinking level or a smaller task.".into()
+    } else if hits > MAX_AUTO_CONTINUES {
+        format!("The model reached its output limit {hits} times in a row, so Casylum stopped. Send a message to let it continue.")
+    } else {
+        "The reply reached the model's output limit and was cut off. Ask it to continue.".into()
+    }
+}
+
+/// Nothing the user or the model could make use of.
+fn is_blank(content: &[Block]) -> bool {
+    content.iter().all(|b| match b {
+        Block::Text { text: t } | Block::Thinking { thinking: t, .. } => t.trim().is_empty(),
+        Block::RedactedThinking { .. } => true,
+        _ => false,
+    })
+}
+
+/// The tool call the output limit cut off, by id. Blocks arrive in order, so
+/// only the last one can be unfinished; calls before it are complete.
+fn cut_call(turn: &Turn) -> Option<String> {
+    match turn.content.last() {
+        Some(Block::ToolUse { id, .. }) if turn.stop == StopReason::MaxTokens => Some(id.clone()),
+        _ => None,
+    }
+}
 
 const BAD_CALL: &str = "Your last tool call could not be read. Call the tool again using the tool-calling format, with arguments as a single valid JSON object that matches the tool's schema.";
 
@@ -581,7 +656,7 @@ fn chat_prompt() -> String {
 /// request; storage keeps them apart.
 fn wire_messages(messages: &[Message]) -> Vec<Message> {
     let mut out: Vec<Message> = Vec::with_capacity(messages.len());
-    for m in &with_interruption_notes(messages) {
+    for m in &with_notes(messages) {
         match out.last_mut() {
             Some(last) if last.role == Role::User && m.role == Role::User => {
                 let mut all = std::mem::take(&mut last.content);
@@ -601,12 +676,33 @@ fn wire_messages(messages: &[Message]) -> Vec<Message> {
 /// most: it is what the model was doing when the run stopped.
 const MAX_CUT_THINKING: usize = 24_000;
 
-/// Replace each `Interrupted` marker with a note to the model. Providers
-/// refuse or ignore reasoning that isn't signed or complete, so what the
-/// model was thinking when it was cut off has to go back as plain text.
-fn with_interruption_notes(messages: &[Message]) -> Vec<Message> {
+/// Replace each `Interrupted` and `OutputLimit` marker with a note to the
+/// model. Providers refuse or ignore reasoning that isn't signed or complete,
+/// so what the model was thinking when it was cut off has to go back as plain
+/// text.
+fn with_notes(messages: &[Message]) -> Vec<Message> {
     let mut out: Vec<Message> = Vec::with_capacity(messages.len());
     for (i, m) in messages.iter().enumerate() {
+        if let Some(continued) = limit_marker(m) {
+            let mut content: Vec<Block> = m.content.iter().filter(|b| !matches!(b, Block::OutputLimit { .. })).cloned().collect();
+            // After a cut-off tool call its result already says what to do.
+            if !content.iter().any(|b| matches!(b, Block::ToolResult { .. })) {
+                let reply = i.checked_sub(1).map(|p| &messages[p]).filter(|p| p.role == Role::Assistant);
+                // The user may have written something since, if going on failed.
+                let go_on = continued && !messages.get(i + 1).is_some_and(|n| n.role == Role::User);
+                content.push(Block::Text { text: limit_note(go_on, reply.map_or(&[], |r| &r.content)) });
+            }
+            out.push(Message { role: Role::User, content });
+            continue;
+        }
+        if m.role == Role::Assistant && messages.get(i + 1).and_then(limit_marker).is_some() {
+            // Anthropic refuses a reply that ends in reasoning; the note has it.
+            let content = m.content[..replayable(&m.content)].to_vec();
+            if !content.is_empty() {
+                out.push(Message { role: Role::Assistant, content });
+            }
+            continue;
+        }
         let Some((by_user, tool)) = m.content.iter().find_map(|b| match b {
             Block::Interrupted { by_user, tool } => Some((*by_user, tool.as_deref())),
             _ => None,
@@ -634,6 +730,57 @@ fn with_interruption_notes(messages: &[Message]) -> Vec<Message> {
     out
 }
 
+/// Whether a message marks an output limit, and if so whether the model went
+/// on by itself.
+fn limit_marker(m: &Message) -> Option<bool> {
+    m.content.iter().find_map(|b| match b {
+        Block::OutputLimit { continued } => Some(*continued),
+        _ => None,
+    })
+}
+
+/// How many of a cut-off reply's blocks can go back as they are: all but the
+/// reasoning (or blank text) at its end.
+fn replayable(content: &[Block]) -> usize {
+    content
+        .iter()
+        .rposition(|b| match b {
+            Block::Text { text } => !text.trim().is_empty(),
+            Block::Thinking { .. } | Block::RedactedThinking { .. } => false,
+            _ => true,
+        })
+        .map_or(0, |i| i + 1)
+}
+
+/// The hidden "continue" after a reply that hit the output limit.
+fn limit_note(go_on: bool, reply: &[Block]) -> String {
+    let kept = replayable(reply);
+    let mut s = String::from("<output_limit>\nYour last reply reached the output limit and was cut off.");
+    s.push_str(&thinking_so_far(reply.iter().enumerate().filter_map(|(i, b)| match b {
+        Block::Thinking { thinking, signature } if i >= kept || signature.as_deref().unwrap_or("").is_empty() => Some(thinking.as_str()),
+        _ => None,
+    })));
+    s.push_str("\nThis note is from the app, not the user. ");
+    s.push_str(match (go_on, kept > 0) {
+        (true, true) => "Continue from exactly where the reply stopped. Don't repeat or recap what you already wrote, and don't mention the cut. If it stopped inside a code block, open the block again first.",
+        (true, false) => "Continue from there: don't start the reasoning over, bring it to a decision, then answer or act.",
+        (false, _) => "Follow the user's next message. If it continues this work, pick up from here instead of starting over.",
+    });
+    s.push_str("\n</output_limit>");
+    s
+}
+
+/// The end of the model's unfinished reasoning, for a note; empty without any.
+fn thinking_so_far<'a>(parts: impl Iterator<Item = &'a str>) -> String {
+    let thinking = parts.map(str::trim).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
+    if thinking.is_empty() {
+        return String::new();
+    }
+    let skip = thinking.chars().count().saturating_sub(MAX_CUT_THINKING);
+    let tail: String = thinking.chars().skip(skip).collect();
+    format!("\nYour thinking up to that point:\n<thinking_so_far>\n{}{tail}\n</thinking_so_far>", if skip > 0 { "…" } else { "" })
+}
+
 fn interruption_note(by_user: bool, tool: Option<&str>, content: &[Block]) -> String {
     let mut s = String::from("<interrupted>\n");
     s.push_str(if by_user {
@@ -645,20 +792,10 @@ fn interruption_note(by_user: bool, tool: Option<&str>, content: &[Block]) -> St
         s.push_str(&format!(" You were writing a call to {t}; it did not run."));
     }
     // Signed reasoning is replayed by the adapter itself.
-    let thinking = content
-        .iter()
-        .filter_map(|b| match b {
-            Block::Thinking { thinking, signature } if signature.as_deref().unwrap_or("").is_empty() => Some(thinking.trim()),
-            _ => None,
-        })
-        .filter(|t| !t.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    if !thinking.is_empty() {
-        let skip = thinking.chars().count().saturating_sub(MAX_CUT_THINKING);
-        let tail: String = thinking.chars().skip(skip).collect();
-        s.push_str(&format!("\nYour thinking up to that point:\n<thinking_so_far>\n{}{tail}\n</thinking_so_far>", if skip > 0 { "…" } else { "" }));
-    }
+    s.push_str(&thinking_so_far(content.iter().filter_map(|b| match b {
+        Block::Thinking { thinking, signature } if signature.as_deref().unwrap_or("").is_empty() => Some(thinking.as_str()),
+        _ => None,
+    })));
     s.push_str("\nThis note is from the app, not the user. Follow the user's next message. If it continues this work, pick up from here instead of starting over.\n</interrupted>");
     s
 }
@@ -892,6 +1029,7 @@ async fn drive(
     // next request (not saved) so the model tries again.
     let mut nudge: Option<&str> = None;
     let mut retries = 0;
+    let mut limit_hits = 0;
     let mut steps = 0;
     let mut stop_hook_used = false;
     loop {
@@ -1015,6 +1153,17 @@ async fn drive(
             finish(&mut session, &checkpoint)?;
             return Err(anyhow!("The model kept sending tool calls that couldn't be read. Try again, or pick a model with better tool support."));
         }
+        let hit_limit = turn.stop == StopReason::MaxTokens;
+        limit_hits = if hit_limit { limit_hits + 1 } else { 0 };
+        if hit_limit && is_blank(&turn.content) {
+            if may_continue(limit_hits, true) {
+                nudge = Some(NO_OUTPUT);
+                continue;
+            }
+            emit(app, AgentEvent::Notice { session_id: sid.clone(), message: limit_notice(limit_hits, true) });
+            break;
+        }
+        let go_on = hit_limit && may_continue(limit_hits, false);
         if turn.content.is_empty() {
             if turn.stop == StopReason::Refusal {
                 finish(&mut session, &checkpoint)?;
@@ -1039,8 +1188,16 @@ async fn drive(
                 finish(&mut session, &checkpoint)?;
                 return Err(anyhow!("The model declined this request."));
             }
-            if turn.stop == StopReason::MaxTokens {
-                emit(app, AgentEvent::Notice { session_id: sid.clone(), message: "The reply reached the model's output limit and was cut off. Ask it to continue.".into() });
+            if hit_limit {
+                let msg = Message { role: Role::User, content: vec![Block::OutputLimit { continued: go_on }] };
+                session.messages.push(msg.clone());
+                session.updated_at = now();
+                save_session(&session)?;
+                emit(app, AgentEvent::Message { session_id: sid.clone(), message: msg });
+                if go_on {
+                    continue;
+                }
+                emit(app, AgentEvent::Notice { session_id: sid.clone(), message: limit_notice(limit_hits, false) });
             }
             // A Stop hook may send the model back to work, once per message.
             if !stop_hook_used && !hooks.is_empty() {
@@ -1057,9 +1214,10 @@ async fn drive(
         }
 
         let mut results = vec![];
+        let cut_call = cut_call(&turn);
         for (id, name, input) in uses {
-            if cancel.is_cancelled() || turn.stop == StopReason::MaxTokens {
-                let why = if cancel.is_cancelled() { "Stopped by the user." } else { "Output limit reached before this call finished; retry with a smaller step." };
+            if cancel.is_cancelled() || cut_call.as_deref() == Some(id.as_str()) {
+                let why = if cancel.is_cancelled() { "Stopped by the user." } else { CUT_CALL };
                 results.push(Block::ToolResult { tool_use_id: id, content: why.into(), is_error: true, meta: None });
                 continue;
             }
@@ -1082,12 +1240,18 @@ async fn drive(
         }
         if cancel.is_cancelled() {
             results.push(Block::Interrupted { by_user: true, tool: None });
+        } else if hit_limit {
+            results.push(Block::OutputLimit { continued: go_on });
         }
         let msg = Message { role: Role::User, content: results };
         session.messages.push(msg.clone());
         session.updated_at = now();
         save_session(&session)?;
         emit(app, AgentEvent::Message { session_id: sid.clone(), message: msg });
+        if hit_limit && !go_on && !cancel.is_cancelled() {
+            emit(app, AgentEvent::Notice { session_id: sid.clone(), message: limit_notice(limit_hits, false) });
+            break;
+        }
     }
     finish(&mut session, &checkpoint)
 }
@@ -1180,6 +1344,92 @@ mod tests {
         let w = wire_messages(&chat(Some("SIG".into())));
         assert!(!text_of(&w[2].content[1]).contains("run the tests"));
         assert!(matches!(&w[1].content[0], Block::Thinking { signature: Some(_), .. }));
+    }
+
+    fn reply(content: Vec<Block>) -> Message {
+        Message { role: Role::Assistant, content }
+    }
+
+    fn limit(continued: bool) -> Message {
+        // Through JSON, as it is stored.
+        let m = Message { role: Role::User, content: vec![Block::OutputLimit { continued }] };
+        serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap()
+    }
+
+    fn thought(t: &str, signature: Option<&str>) -> Block {
+        Block::Thinking { thinking: t.into(), signature: signature.map(Into::into) }
+    }
+
+    #[test]
+    fn a_cut_off_answer_is_continued_by_a_hidden_message() {
+        let w = wire_messages(&[
+            Message::user_text("write it"),
+            reply(vec![thought("the plan", Some("SIG")), Block::Text { text: "part one".into() }]),
+            limit(true),
+            reply(vec![Block::Text { text: "part two".into() }]),
+            Message::user_text("thanks"),
+        ]);
+        assert_eq!(w.iter().map(|m| m.role).collect::<Vec<_>>(), [Role::User, Role::Assistant, Role::User, Role::Assistant, Role::User]);
+        assert_eq!(w[1].content.len(), 2);
+        let note = text_of(&w[2].content[0]);
+        assert!(note.contains("Continue from exactly where the reply stopped"), "{note}");
+        // Signed reasoning went back with the reply.
+        assert!(!note.contains("the plan"));
+    }
+
+    #[test]
+    fn hitting_the_limit_while_thinking_hands_the_thinking_back() {
+        // Signed or not, a reply can't end in reasoning.
+        for sig in [None, Some(""), Some("SIG")] {
+            let w = wire_messages(&[
+                Message::user_text("build it"),
+                reply(vec![thought("use WebGL2", sig)]),
+                limit(true),
+                reply(vec![thought("noise for the waves", sig)]),
+                limit(true),
+            ]);
+            assert_eq!(w.len(), 1, "{sig:?}");
+            assert_eq!(w[0].content.len(), 3);
+            assert!(text_of(&w[0].content[1]).contains("use WebGL2"));
+            let last = text_of(&w[0].content[2]);
+            assert!(last.contains("noise for the waves") && last.contains("don't start the reasoning over"), "{last}");
+        }
+    }
+
+    #[test]
+    fn a_stop_at_the_limit_waits_for_the_user() {
+        // Auto continue off, or on but the next request failed.
+        for continued in [false, true] {
+            let w = wire_messages(&[Message::user_text("a"), reply(vec![Block::Text { text: "part".into() }]), limit(continued), Message::user_text("b")]);
+            assert_eq!(w.len(), 3);
+            assert!(text_of(&w[2].content[0]).contains("Follow the user's next message"));
+            assert_eq!(text_of(&w[2].content[1]), "b");
+        }
+    }
+
+    #[test]
+    fn only_the_last_call_is_cut_off() {
+        let call = |id: &str| Block::ToolUse { id: id.into(), name: "x".into(), input: json!({}), provider_meta: None };
+        let turn = |content, stop| Turn { content, stop, usage: Usage::default() };
+        assert_eq!(cut_call(&turn(vec![call("a"), call("b")], StopReason::MaxTokens)).as_deref(), Some("b"));
+        assert_eq!(cut_call(&turn(vec![call("a"), call("b")], StopReason::ToolUse)), None);
+        assert_eq!(cut_call(&turn(vec![call("a"), Block::Text { text: "and".into() }], StopReason::MaxTokens)), None);
+        // Its result carries the instructions, with no text after the results.
+        let w = wire_messages(&[
+            Message::user_text("a"),
+            reply(vec![call("a")]),
+            Message { role: Role::User, content: vec![Block::ToolResult { tool_use_id: "a".into(), content: CUT_CALL.into(), is_error: true, meta: None }, Block::OutputLimit { continued: true }] },
+        ]);
+        assert_eq!(w.len(), 3);
+        assert_eq!(w[2].content.len(), 1);
+    }
+
+    #[test]
+    fn a_reply_without_output_is_blank() {
+        assert!(is_blank(&[]));
+        assert!(is_blank(&[thought(" ", Some("SIG"))]));
+        assert!(!is_blank(&[thought("hm", None)]));
+        assert!(!is_blank(&[Block::ToolUse { id: "a".into(), name: "x".into(), input: json!({}), provider_meta: None }]));
     }
 
     #[test]

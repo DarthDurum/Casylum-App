@@ -575,6 +575,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn openai_compatible_output_limit() {
+        let tools = crate::tools::specs();
+        let msgs = vec![Message::user_text("hi")];
+        for (body, stop) in [
+            // Cut while writing, while thinking, and while writing a call.
+            ("data: {\"choices\":[{\"delta\":{\"content\":\"half\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n", StopReason::MaxTokens),
+            ("data: {\"choices\":[{\"delta\":{\"reasoning\":\"hm\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n", StopReason::MaxTokens),
+            ("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"write_file\",\"arguments\":\"{\\\"pa\"}}]},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n", StopReason::MaxTokens),
+            // Closed in the middle of the reasoning, without a reason.
+            ("data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hm\"}}]}\n\n", StopReason::MaxTokens),
+            // Servers that never send a reason still finish normally.
+            ("data: {\"choices\":[{\"delta\":{\"content\":\"done\"}}]}\n\n", StopReason::EndTurn),
+        ] {
+            let turn = stream_turn(&reqwest::Client::new(), req("custom", Some(serve(body)), &msgs, &tools), &mut |_| {}).await.unwrap();
+            assert_eq!(turn.stop, stop, "{body}");
+        }
+    }
+
+    #[tokio::test]
     async fn retries_without_reasoning_when_host_rejects_it() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = l.local_addr().unwrap();

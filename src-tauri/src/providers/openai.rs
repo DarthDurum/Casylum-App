@@ -285,6 +285,11 @@ pub async fn stream(
             text_calls = found;
         }
     }
+    let limit = matches!(finish.as_str(), "length" | "max_tokens" | "MAX_TOKENS");
+    let calls_cut = limit && !calls.is_empty();
+    // The stream ended while the model was still reasoning and never said why:
+    // some hosts just close it at their limit.
+    let only_reasoning = finish.is_empty() && text.trim().is_empty() && !reasoning.trim().is_empty();
     let mut content = vec![];
     if !reasoning.is_empty() {
         content.push(Block::Thinking { thinking: reasoning, signature: None });
@@ -305,8 +310,9 @@ pub async fn stream(
     }
     let has_tools = content.iter().any(|b| matches!(b, Block::ToolUse { .. }));
     let stop = match finish.as_str() {
+        _ if calls_cut => StopReason::MaxTokens,
         _ if has_tools => StopReason::ToolUse,
-        "length" => StopReason::MaxTokens,
+        _ if limit || only_reasoning => StopReason::MaxTokens,
         "content_filter" => StopReason::Refusal,
         // Said it was calling a tool but sent none we could read.
         "tool_calls" | "function_call" => StopReason::BadToolCall,

@@ -17,7 +17,9 @@ export type Block =
   /** Server-written summary of the turns before it (Claude compaction). */
   | { type: "compaction"; content: string }
   /** Where a run was stopped or failed mid-reply. The core tells the model about it. */
-  | { type: "interrupted"; by_user: boolean; tool?: string };
+  | { type: "interrupted"; by_user: boolean; tool?: string }
+  /** After a reply that hit the model's output limit. `continued`: the core had the model go on by itself. */
+  | { type: "output_limit"; continued: boolean };
 
 /** Something the user attached to a message: an image or a text file. */
 export type Attachment = Extract<Block, { type: "image" | "file" }>;
@@ -64,6 +66,8 @@ export interface Settings {
   long_context_at: number;
   /** Chat text size: "small", "default", "large" or "larger". */
   chat_text?: TextSize;
+  /** Have the model go on by itself when a reply hits its output limit. */
+  auto_continue: boolean;
 }
 
 export type LongContextMode = "off" | "clear_tools" | "compact";

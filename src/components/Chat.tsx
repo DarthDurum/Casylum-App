@@ -194,7 +194,8 @@ function Conversation() {
                 t.prompt && j === 0 ? (
                   <UserMessage key={t.start} message={m} turn={t} latest={latest} locked={chat.running} />
                 ) : (
-                  <MessageView key={t.start + j} message={m} results={results} />
+                  // A line with nothing after it (stopped or failed right there) separates nothing.
+                  <MessageView key={t.start + j} message={m} results={results} last={t.start + j === t.end - 1 && !live} />
                 ),
               )}
               {t.prompt && hasReply(t) && !live && <ReplyActions turn={t} locked={chat.running} />}
@@ -470,10 +471,19 @@ function ReplyActions({ turn, locked }: { turn: Turn; locked: boolean }) {
   );
 }
 
-function MessageView({ message, results }: { message: Message; results: ReturnType<typeof resultIndex> }) {
+/** Between two parts of a reply that hit the model's output limit and went on by itself. */
+function AutoContinue() {
+  return (
+    <div className="auto-continue" title="The reply reached the model's output limit, so Casylum had it continue.">
+      auto continue
+    </div>
+  );
+}
+
+function MessageView({ message, results, last }: { message: Message; results: ReturnType<typeof resultIndex>; last: boolean }) {
   const chat = useChat();
   // Tool results render inside their step cards.
-  if (message.role === "user") return null;
+  if (message.role === "user") return !last && message.content.some((b) => b.type === "output_limit" && b.continued) ? <AutoContinue /> : null;
 
   // Group consecutive tool calls into one "steps" stack.
   const groups: Array<{ kind: "steps"; tools: ToolUse[] } | { kind: "block"; block: Message["content"][number] }> = [];

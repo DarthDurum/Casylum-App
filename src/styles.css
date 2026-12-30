@@ -3229,6 +3229,16 @@ body.dragging .panel-drag {
   }
 }
 
+/* Between two parts of a reply that hit the output limit. */
+.auto-continue {
+  padding: 0 28px 4px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  color: var(--accent);
+  font-size: 12px;
+  text-align: right;
+  cursor: default;
+}
+
 .compaction-note {
   margin: 6px 0;
   padding: 6px 10px;
