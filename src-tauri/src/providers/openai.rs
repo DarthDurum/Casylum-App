@@ -21,15 +21,57 @@ fn wire_id(provider: &str, id: &str) -> String {
     (0..9).map(|_| { let c = A[(n % 62) as usize] as char; n /= 62; c }).collect()
 }
 
-/// Providers whose thinking models want their reasoning sent back with the
-/// tool calls it led to (DeepSeek and Kimi reject the request without it).
-fn returns_reasoning(provider: &str) -> bool {
-    matches!(provider, "deepseek" | "moonshot")
+/// Whether the reasoning that led to a tool call is sent back with it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Echo {
+    /// Hosted APIs that don't take it, or keep it themselves.
+    No,
+    /// DeepSeek and Kimi reject the request without it.
+    All,
+    /// Servers the user runs. Their chat templates write an empty thinking
+    /// block before each call when it is missing, so the model sees no trace
+    /// of what it had worked out and plans from the prompt again each step.
+    /// Reasoning from before the current message is left out: templates drop
+    /// it, and LM Studio, which doesn't, would only fill up the context.
+    CurrentRun,
 }
 
-fn to_wire(system: &str, messages: &[Message], provider: &str) -> Vec<Value> {
+fn echo(provider: &str, base: &str) -> Echo {
+    if matches!(provider, "deepseek" | "moonshot") {
+        Echo::All
+    } else if super::is_local(provider) || local_address(base) {
+        Echo::CurrentRun
+    } else {
+        Echo::No
+    }
+}
+
+/// An address on this computer or the local network, for servers added as a
+/// custom provider.
+fn local_address(base: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(base) else { return false };
+    let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_unspecified(),
+        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unique_local(),
+        Err(_) => host == "localhost" || host.ends_with(".local"),
+    }
+}
+
+/// Where the current run starts: after the last user message without tool
+/// results. One that has both (a message sent after stopping a tool) goes on
+/// with the same work.
+fn run_start(messages: &[Message]) -> usize {
+    messages
+        .iter()
+        .rposition(|m| m.role == Role::User && !m.content.iter().any(|b| matches!(b, Block::ToolResult { .. })))
+        .map_or(0, |i| i + 1)
+}
+
+fn to_wire(system: &str, messages: &[Message], provider: &str, model: &str, echo: Echo) -> Vec<Value> {
     let mut out = vec![json!({"role": "system", "content": system})];
-    for m in messages {
+    let current = run_start(messages);
+    for (i, m) in messages.iter().enumerate() {
         match m.role {
             Role::User => {
                 // Tool results become separate `tool` messages; text stays as a user message.
@@ -90,8 +132,18 @@ fn to_wire(system: &str, messages: &[Message], provider: &str) -> Vec<Value> {
                 }
                 let mut msg = json!({"role": "assistant", "content": if text.is_empty() { Value::Null } else { json!(text) }});
                 if !calls.is_empty() {
-                    if returns_reasoning(provider) && !reasoning.is_empty() {
-                        msg["reasoning_content"] = json!(reasoning);
+                    if !reasoning.is_empty() {
+                        match echo {
+                            Echo::All => msg["reasoning_content"] = json!(reasoning),
+                            // gpt-oss's template refuses a call with both text and reasoning.
+                            Echo::CurrentRun if i >= current && (text.is_empty() || !bare(model).starts_with("gpt-oss")) => {
+                                // llama.cpp and chat templates read `reasoning_content`,
+                                // Ollama and newer vLLM read `reasoning`; each ignores the other.
+                                msg["reasoning_content"] = json!(reasoning);
+                                msg["reasoning"] = json!(reasoning);
+                            }
+                            _ => {}
+                        }
                     }
                     msg["tool_calls"] = json!(calls);
                 }
@@ -100,6 +152,17 @@ fn to_wire(system: &str, messages: &[Message], provider: &str) -> Vec<Value> {
         }
     }
     out
+}
+
+/// Remove sent-back reasoning from a request; false if it had none.
+fn strip_reasoning(body: &mut Value) -> bool {
+    let mut found = false;
+    for m in body["messages"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        for field in ["reasoning_content", "reasoning"] {
+            found |= m.remove(field).is_some();
+        }
+    }
+    found
 }
 
 /// Maps streamed tool-call chunks to calls. Most servers number calls with
@@ -147,9 +210,10 @@ pub async fn stream(
         .iter()
         .map(|t| json!({"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.schema}}))
         .collect();
+    let echo = echo(req.provider, base);
     let mut body = json!({
         "model": req.model,
-        "messages": to_wire(req.system, req.messages, req.provider),
+        "messages": to_wire(req.system, req.messages, req.provider, req.model, echo),
         "stream": true,
     });
     // Mistral and Cohere reject fields they don't know; they send usage anyway.
@@ -180,6 +244,11 @@ pub async fn stream(
     };
     let mut resp = send(&body).await?;
     let mut retried = false;
+    // A local server that can't take the reasoning back: go on without it.
+    // Some report a chat template's refusal as a 500.
+    if echo == Echo::CurrentRun && matches!(resp.status().as_u16(), 400 | 422 | 500) && strip_reasoning(&mut body) {
+        resp = send(&body).await?;
+    }
     while matches!(resp.status().as_u16(), 400 | 422) {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
@@ -502,6 +571,117 @@ mod tests {
         assert_eq!(effort("openrouter", "openai/gpt-5.1", "off")["reasoning"]["effort"], "none");
         assert_eq!(effort("openrouter", "anthropic/claude-opus-5-5", "max")["reasoning"]["effort"], "xhigh");
         assert!(effort("abacus", "gpt-4.1", "low").as_object().unwrap().is_empty());
+    }
+
+    /// An earlier task, then the current one with two steps done.
+    fn chat() -> Vec<Message> {
+        let step = |id: &str, why: &str| {
+            [
+                Message {
+                    role: Role::Assistant,
+                    content: vec![
+                        Block::Thinking { thinking: why.into(), signature: None },
+                        Block::ToolUse { id: id.into(), name: "x".into(), input: json!({}), provider_meta: None },
+                    ],
+                },
+                Message { role: Role::User, content: vec![Block::ToolResult { tool_use_id: id.into(), content: "ok".into(), is_error: false, meta: None }] },
+            ]
+        };
+        let mut m = vec![Message::user_text("old task")];
+        m.extend(step("a", "old plan"));
+        m.push(Message { role: Role::Assistant, content: vec![Block::Text { text: "done".into() }] });
+        m.push(Message::user_text("new task"));
+        m.extend(step("b", "first"));
+        m.extend(step("c", "second"));
+        m
+    }
+
+    fn sent_back(messages: &[Message], provider: &str, base: &str) -> Vec<String> {
+        let wire = to_wire("s", messages, provider, "qwen3.5-9b", echo(provider, base));
+        wire.iter().filter_map(|m| m["reasoning_content"].as_str().map(Into::into)).collect()
+    }
+
+    #[test]
+    fn local_servers_get_the_reasoning_of_the_current_run() {
+        for (provider, base) in [("lmstudio", "http://localhost:1234/v1"), ("ollama", "http://x/v1"), ("custom", "http://192.168.1.5:1234/v1"), ("custom-a", "http://[::1]:80/v1")] {
+            assert_eq!(sent_back(&chat(), provider, base), ["first", "second"], "{provider}");
+        }
+        assert_eq!(sent_back(&chat(), "deepseek", "https://api.deepseek.com/v1"), ["old plan", "first", "second"]);
+        assert!(sent_back(&chat(), "groq", "https://api.groq.com/openai/v1").is_empty());
+        assert!(sent_back(&chat(), "custom", "https://example.com/v1").is_empty());
+        // The prompt itself goes out once.
+        let wire = to_wire("s", &chat(), "lmstudio", "qwen3.5-9b", Echo::CurrentRun);
+        assert_eq!(wire.iter().filter(|m| m["content"] == "new task").count(), 1);
+        assert_eq!(wire[6]["reasoning"], "first");
+    }
+
+    #[test]
+    fn going_on_after_a_stopped_tool_keeps_the_reasoning() {
+        let mut m = chat();
+        m.last_mut().unwrap().content.push(Block::Text { text: "go on".into() });
+        assert_eq!(sent_back(&m, "lmstudio", ""), ["first", "second"]);
+    }
+
+    #[test]
+    fn gpt_oss_never_gets_text_and_reasoning_together() {
+        let mut m = chat();
+        m[5].content.insert(1, Block::Text { text: "Looking.".into() });
+        let wire = to_wire("s", &m, "lmstudio", "openai/gpt-oss-20b", Echo::CurrentRun);
+        assert!(wire[6].get("reasoning_content").is_none());
+        assert_eq!(wire[8]["reasoning_content"], "second");
+    }
+
+    /// A server that refuses returned reasoning still gets an answer out.
+    #[tokio::test]
+    async fn retries_without_reasoning_when_a_local_server_refuses_it() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut seen = vec![];
+            for _ in 0..2 {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let mut buf = vec![];
+                let body = loop {
+                    let mut chunk = [0u8; 8192];
+                    let n = s.read(&mut chunk).await.unwrap();
+                    assert!(n > 0, "request ended early");
+                    buf.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&buf).to_string();
+                    if let Some((_, body)) = text.split_once("\r\n\r\n") {
+                        if serde_json::from_str::<Value>(body).is_ok() {
+                            break body.to_string();
+                        }
+                    }
+                };
+                let refuse = body.contains("reasoning_content");
+                seen.push(refuse);
+                let (status, reply) = if refuse {
+                    ("500 Internal Server Error", "{\"error\":{\"message\":\"template\"}}".to_string())
+                } else {
+                    ("200 OK", "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".to_string())
+                };
+                s.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).as_bytes()).await.unwrap();
+            }
+            seen
+        });
+        let messages = chat();
+        let req = TurnRequest {
+            provider: "lmstudio",
+            model: "m",
+            system: "s",
+            messages: &messages,
+            tools: &[],
+            api_key: None,
+            base_url: None,
+            thinking: "high",
+            session_id: "t",
+            saving: Default::default(),
+        };
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let turn = stream(&http, &base, None, false, &req, &mut |_| {}).await.unwrap();
+        assert!(matches!(&turn.content[0], Block::Text { text } if text == "hi"));
+        assert_eq!(server.await.unwrap(), [true, false]);
     }
 
     #[test]
