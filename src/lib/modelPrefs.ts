@@ -1,12 +1,27 @@
 // Which models show up in the model picker. Everything is on by default;
 // Settings stores the ones the user switched off as "<provider>:<model>", so
 // models a provider adds later appear without any setup.
-import type { CustomProvider, Settings } from "./api";
+import type { CustomProvider, Provider, Settings } from "./api";
+import type { ModelList } from "./models";
 
 export const modelKey = (provider: string, model: string) => `${provider}:${model}`;
 
 export function isModelEnabled(settings: Pick<Settings, "disabled_models"> | null | undefined, provider: string, model: string): boolean {
   return !settings?.disabled_models?.includes(modelKey(provider, model));
+}
+
+/**
+ * Whether the user has set a provider up: a saved key, one they added, the old
+ * custom entry with an address, or a local server that has answered. Local
+ * servers need no key, so not needing one doesn't count by itself.
+ */
+export function isConfigured(p: Provider, settings: Pick<Settings, "custom_base_url">, list: ModelList | undefined): boolean {
+  return (
+    p.has_key ||
+    p.custom ||
+    (p.id === "custom" && !!settings.custom_base_url.trim()) ||
+    (p.local && !!list && list.source !== "fallback" && list.models.length > 0)
+  );
 }
 
 /** The disabled list after switching `models` of `provider` on or off. */

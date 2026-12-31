@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { ArrowDown, ArrowLeft, ArrowUp, Check, ChevronRight, ExternalLink, KeyRound, Link2, Lock, Pencil, Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { api, type CustomProvider, type Provider, type Settings } from "../lib/api";
 import { modelLabel, type ModelInfo } from "../lib/models";
-import { customProviderId, forgetProvider, isModelEnabled, parseModelIds, setModelsEnabled } from "../lib/modelPrefs";
+import { customProviderId, forgetProvider, isConfigured, isModelEnabled, parseModelIds, setModelsEnabled } from "../lib/modelPrefs";
 import { useStore } from "../store";
 import { providerColor } from "./Composer";
 import { ConfirmButton } from "./ConfirmButton";
@@ -20,13 +20,7 @@ export function ProvidersPane() {
 
   const f = filter.trim().toLowerCase();
   const matches = (p: Provider) => !f || p.name.toLowerCase().includes(f) || p.id.includes(f);
-  // Configured: a key, a custom endpoint, the one in use, or a local server that answered.
-  const connected = (p: Provider) =>
-    p.has_key ||
-    p.custom ||
-    p.id === settings.provider ||
-    (p.id === "custom" && !!settings.custom_base_url.trim()) ||
-    (p.local && (models[p.id]?.source ?? "fallback") !== "fallback" && (models[p.id]?.models.length ?? 0) > 0);
+  const connected = (p: Provider) => p.id === settings.provider || isConfigured(p, settings, models[p.id]);
   // The old single "Custom (OpenAI-compatible)" entry only shows while it is set up; new ones are added by name.
   const listed = providers.filter((p) => p.id !== "custom" || connected(p));
   const mine = listed.filter((p) => connected(p) && matches(p));
