@@ -54,6 +54,10 @@ let messages: Message[] = [
     role: "assistant",
     content: [
       { type: "text", text: "The total now multiplies by **quantity** and applies an optional `taxRate`, rounded to cents. Next I'll add a test and run the suite." },
+      // Only the steps that are left: the panel keeps the finished ones.
+      { type: "tool_use", id: "t5", name: "update_plan", input: { items: [
+        { text: "Run the test suite", description: "Run vitest on src/cart and fix anything that fails.", status: "in_progress" },
+      ] } },
       { type: "tool_use", id: "t4", name: "run_command", input: { command: "pnpm vitest run src/cart" } },
     ],
   },

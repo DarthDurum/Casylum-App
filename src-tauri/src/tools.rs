@@ -67,7 +67,7 @@ pub fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "update_plan".into(),
-            description: "Show the user your plan as a checklist. Call at the start of multi-step work and whenever a step changes status. Send the full list each time. Give each step a short title and, where it helps, a one-sentence description of what the step involves (which files, what you'll check or change).".into(),
+            description: "Show the user your plan as a checklist. Call at the start of multi-step work and whenever a step changes status. Send the full list each time, and keep finished steps in it with status done instead of removing them. Give each step a short title and, where it helps, a one-sentence description of what the step involves (which files, what you'll check or change).".into(),
             schema: json!({"type": "object", "properties": {
                 "items": {"type": "array", "items": {"type": "object", "properties": {
                     "text": {"type": "string", "description": "Short step title, a few words"},

@@ -73,15 +73,56 @@ export interface PlanItem {
   status: "pending" | "in_progress" | "done";
 }
 
-export function latestPlan(messages: Message[]): PlanItem[] {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    for (let j = m.content.length - 1; j >= 0; j--) {
-      const b = m.content[j];
-      if (b.type === "tool_use" && b.name === "update_plan" && Array.isArray(b.input?.items)) return b.input.items;
+/** Models don't all stick to the three statuses the tool asks for. */
+function planStatus(raw: unknown): PlanItem["status"] {
+  const s = String(raw ?? "").toLowerCase().replace(/[\s-]+/g, "_");
+  if (/^(done|completed?|finished)$/.test(s)) return "done";
+  if (/^(in_progress|active|doing|current)$/.test(s)) return "in_progress";
+  return "pending";
+}
+
+const planKey = (p: PlanItem) => p.text.trim().replace(/\s+/g, " ").toLowerCase();
+
+/**
+ * Put back finished steps that `next` left out. Models are asked to send the
+ * whole list, but some send only what is left, and the finished steps would vanish.
+ */
+function mergePlan(prev: PlanItem[], next: PlanItem[]): PlanItem[] {
+  const before = new Set(prev.map(planKey));
+  const now = new Set(next.map(planKey));
+  const added = next.filter((p) => !before.has(planKey(p)));
+  const onlyRemoved = added.length === 0;
+  if (!onlyRemoved) {
+    // Nothing in common, or the last plan was finished: this is a new plan.
+    if (added.length === next.length || prev.every((p) => p.status === "done")) return next;
+    // A finished step nobody has seen before is an old one with new wording.
+    if (added.some((p) => p.status === "done")) return next;
+  }
+  const out = [...next];
+  let at = 0;
+  for (const p of prev) {
+    if (now.has(planKey(p))) {
+      at = out.findIndex((q) => planKey(q) === planKey(p)) + 1;
+    } else if (p.status === "done" || (onlyRemoved && p.status === "in_progress")) {
+      // The step being worked on was dropped and the rest stayed: it is finished.
+      out.splice(at++, 0, { ...p, status: "done" });
     }
   }
-  return [];
+  return out;
+}
+
+/** The current plan, with every finished step still in it. */
+export function latestPlan(messages: Message[]): PlanItem[] {
+  let plan: PlanItem[] = [];
+  for (const m of messages)
+    for (const b of m.content) {
+      if (b.type !== "tool_use" || b.name !== "update_plan" || !Array.isArray(b.input?.items)) continue;
+      const items: PlanItem[] = b.input.items
+        .filter((p: any) => typeof p?.text === "string" && p.text.trim())
+        .map((p: any) => ({ ...p, status: planStatus(p.status) }));
+      plan = mergePlan(plan, items);
+    }
+  return plan;
 }
 
 export interface FileChange {
