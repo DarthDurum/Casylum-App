@@ -5,7 +5,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api, type Attachment, type PermissionMode, type Provider, type SlashCommand } from "../lib/api";
 import { AttachmentRow, readPastedImages, readPaths } from "./Attachments";
 import { THINKING_LABELS, effectiveThinking, modelLabel, resolveTypedModel, thinkingLevels, type ModelInfo } from "../lib/models";
-import { isModelEnabled } from "../lib/modelPrefs";
+import { isConfigured, isModelEnabled } from "../lib/modelPrefs";
 import { useChat, useStore } from "../store";
 
 const MODES: Record<PermissionMode, { label: string; hint: string; icon: any }> = {
@@ -334,7 +334,8 @@ function ModelMenu({ close }: { close: () => void }) {
   const update = useStore((s) => s.updateSettings);
   const openSettings = useStore((s) => s.openSettings);
   const [query, setQuery] = useState("");
-  const usable = providers.filter((p) => p.has_key || !p.needs_key);
+  // Only providers that are set up, plus a local one in use whose server is off right now.
+  const usable = providers.filter((p) => isConfigured(p, settings, models[p.id]) || (p.local && p.id === settings.provider));
   const q = query.trim().toLowerCase();
   // Providers picked in the dot rail; none picked shows them all.
   const [picked, setPicked] = useState<string[]>(() => {
@@ -359,7 +360,11 @@ function ModelMenu({ close }: { close: () => void }) {
   const enabledModels = (p: Provider): ModelInfo[] => (models[p.id]?.models ?? p.models.map((id) => ({ id }))).filter((m) => isModelEnabled(settings, p.id, m.id));
 
   useEffect(() => {
-    for (const p of usable) if (!models[p.id] && !loading[p.id]) void loadModels(p.id);
+    // Ask local servers that didn't answer before again: one started since then should show up.
+    for (const p of providers) {
+      const list = models[p.id];
+      if ((p.has_key || !p.needs_key) && !loading[p.id] && (!list || (p.local && list.source === "fallback"))) void loadModels(p.id);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

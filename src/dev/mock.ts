@@ -169,6 +169,10 @@ export function installMock() {
             gemini: [{ id: "gemini-4-argon", name: "Gemini 4 Argon" }, { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro" }],
             "custom-work-gateway-x1y2": [{ id: "gpt-5" }, { id: "claude-sonnet-5-5" }, { id: "qwen3-coder-480b" }],
           };
+          // Local servers are off, except Ollama with ?ollama.
+          if (args.provider === "vllm" || (args.provider === "ollama" && !new URLSearchParams(location.search).has("ollama")))
+            return { provider: args.provider, models: args.provider === "ollama" ? [{ id: "qwen3-coder" }] : [], source: "fallback", fetched_at: null, error: "connection refused" };
+          if (args.provider === "ollama") lists.ollama = [{ id: "qwen3-coder" }];
           return { provider: args.provider, models: lists[args.provider] ?? [], source: "live", fetched_at: Date.now(), error: null };
         }
         case "set_messages":
