@@ -214,6 +214,11 @@ pub fn catalog() -> Vec<ProviderInfo> {
     ]
 }
 
+/// A built-in provider that runs on the user's machine.
+pub fn is_local(id: &str) -> bool {
+    catalog().iter().any(|p| p.id == id && p.local)
+}
+
 /// A built-in or user-added provider by id.
 pub fn info(id: &str) -> Option<ProviderInfo> {
     info_in(id, &crate::settings::load())
